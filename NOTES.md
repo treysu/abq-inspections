@@ -61,16 +61,10 @@ couple of things worth flagging for review.
   note without being unbounded. Not tested against real drift; may need
   tightening once we see more weeks.
 
-- **Reversed in Phase 5: `data/inspections.sqlite` is now committed, not
-  gitignored.** I originally reasoned it was fully derivable from the
-  archived PDFs so didn't need to be tracked. That's true for a single
-  machine, but breaks under GitHub Actions' ephemeral runners: each
-  scheduled run starts from a fresh checkout, and the map needs
-  *accumulated* multi-week history (`export.py` builds "full inspection
-  history" from whatever's already in the DB). If the DB isn't committed,
-  every run would start from an empty database and each week's export
-  would wipe out every previous week's data instead of adding to it. The
-  DB has to round-trip through git for the automation to work at all.
+- **The DB is a build output again** (superseded the Phase 5 decision to
+  commit `data/inspections.sqlite`). See "Rebuild from the archive" below:
+  every build re-ingests the whole archive into a fresh DB, so there is no
+  accumulated state for the DB to carry between runs.
 
 ## Format drift (Oct 2025 - Feb 2026 reports)
 
@@ -122,16 +116,6 @@ violation items, not structure.
 "• 3][" line was parsed as a fake fourth violation. Bullet lines with no
 letters are now skipped while tagging. As a side effect, trailing "•"
 characters are also gone from three Observed strings in 2025-11-02.
-
-## Not yet wired up
-
-`db.py` has the full schema from section 3 but only `report_versions` is
-used so far (by `fetch.py`). The establishments/permits/inspections/
-violations upsert logic (including "replace this week's rows inside one
-transaction" for amended reports) is not implemented yet — that's Phase
-4 work, once the map export actually needs to read that data. `geocode.py`
-currently takes a PDF path directly (parses it, geocodes its establishment
-addresses) rather than reading from the DB, for the same reason.
 
 ## Phase 3 (geocoding) decisions
 
@@ -185,7 +169,8 @@ addresses) rather than reading from the DB, for the same reason.
   establishment row, 1 pin with all 5 inspections in its history,
   `venue_name` distinguishing which stand each one was).
 
-- **An establishment with no usable geocode is silently excluded from the
+- *(Superseded Dec 2026: such establishments now appear in the list,
+  marked "not on map".)* **An establishment with no usable geocode is silently excluded from the
   GeoJSON**, not shown with a null/placeholder location — `latest.json`'s
   `unpublished` list is where that shows up instead, so the map itself
   never has a broken pin.
@@ -213,7 +198,8 @@ addresses) rather than reading from the DB, for the same reason.
   set may need revisiting once more inspection-type strings show up in
   later weeks.
 
-- **Marker fan-out uses a fixed small radius (~35m) with no clustering
+- *(Superseded Dec 2026: markers now use Leaflet.markercluster, which
+  spiderfies coincident points.)* **Marker fan-out used a fixed small radius (~35m) with no clustering
   library**, per no-build-step constraint. Verified against the fixture's
   two coincident-address groups (Isotopes Park's 4 establishments at the
   ballpark, EGOODNESS/FOODWORKS@NETFLIX sharing an address) — fanned points
@@ -245,22 +231,9 @@ addresses) rather than reading from the DB, for the same reason.
   `pages: write`, `id-token: write`) instead of a tighter split — an
   acceptable simplification for a single-purpose personal project.
 
-- **Pages only redeploys when something was actually committed** (gated on
-  the commit step's own `committed` output), which also covers "validation
-  failed" for free: no commit → no redeploy → the live map keeps showing
-  last week's good data, per the guardrail.
-
-- **No `--label` on the failure issue.** `gh issue create --label` errors
-  if the label doesn't already exist, and a brand-new repo won't have one.
-  Rather than add an untested "create the label if missing" step for a
-  workflow I can't dry-run against real GitHub infra yet, I left the issue
-  unlabeled. Worth revisiting once the workflow's actually run once.
-
-- **`data/inspections.sqlite` had to stop being gitignored** — see the
-  entry above under Phase 3/DB notes. This was a real correctness bug I
-  caught while designing this phase, not a Phase 5-specific choice: without
-  it, every scheduled run would start from an empty DB and each week would
-  overwrite the last instead of accumulating history.
+- *(Superseded Dec 2026; see below for the current workflow.)* Earlier
+  versions deployed only after committing new data, committed the DB, and
+  left the failure issue unlabeled.
 
 - **Not yet tested end-to-end.** No GitHub remote exists yet (you chose to
   hold off), and neither `act` nor `gh` is available in this environment to
@@ -271,12 +244,64 @@ addresses) rather than reading from the DB, for the same reason.
   tested directly. The step sequencing, conditionals, and the Pages deploy
   itself are unverified until it runs against real GitHub Actions.
 
-- **Action version pins** (`actions/configure-pages@v6`,
-  `actions/upload-pages-artifact@v5`, `actions/deploy-pages@v5`) are based
-  on a web search against GitHub's release pages, not a live check from
-  inside this environment (no network path to the Marketplace API from
-  here). I picked v5 for upload-pages-artifact specifically because
-  GitHub deprecated the v3 artifact actions in Dec 2024 and v3 no longer
-  works reliably — using an old pin here isn't just "outdated," it can
-  actively fail. If the first real run 404s on an action version, that's
-  the first thing to check.
+- **Action version pins** were checked on 2026-12-08 with `git ls-remote`
+  against each action's repo: checkout v7, setup-python v7, cache v6,
+  configure-pages v6, upload-pages-artifact v5, deploy-pages v5 are the
+  current majors.
+
+## Rebuild from the archive (Dec 2026)
+
+- **The archive is the only source of truth.** `archive/*.pdf` (live
+  fetches, `<week>_v<n>.pdf`) plus `archive/backfill/*.pdf`, with
+  `archive/manifest.csv` recording each live fetch's hash and time.
+  `python -m abq_inspections.build` parses every file into a fresh DB and
+  writes the whole deployable site to `dist/`. The DB, `dist/` and the
+  parse cache (`build/`) are gitignored.
+  - Why: committing a 3.5 MB SQLite binary every week would add roughly
+    180 MB/year of git history, and a DB that accumulates state makes
+    parser fixes hard to apply to past weeks. Rebuilding means a parser
+    fix improves every week on the next build. (The first rebuild already
+    did this: three 2025-11-02 observations lost stray trailing `�`
+    characters that an older parser had kept.)
+  - Cost: about 10 s per PDF to parse, so a cold build of 19 PDFs takes
+    about 2.5 minutes. Parses are cached in `build/parse-cache/` keyed by
+    PDF hash plus a hash of `parse.py`/`textutils.py`, so warm builds
+    take about 3 s. CI restores that cache with `actions/cache`.
+- **A PDF that fails validation is skipped, not fatal.** It's logged, its
+  parse report goes to `build/parse-reports/`, it's listed in
+  `latest.json`'s `skipped_reports` (and on the About page), and
+  everything else still publishes. This reproduces exactly the old
+  "2 backfill files not loaded" state with no special-casing. In CI, if the
+  *newly fetched* PDF is the one that failed, the workflow opens a labeled
+  `parse-failure` issue. The PDF itself is still committed, since the City
+  overwrites it and the commit is the only copy that will exist.
+- **`fetch.py` no longer touches the DB**: a download is "new" if its
+  sha256 matches no PDF anywhere under `archive/`.
+- **Stable place ids** (`<slug>-<6 hex of sha1(name|address_norm)>`)
+  replace DB row ids in URLs, so `#place=...` links survive rebuilds.
+- **No hard-coded contact in the User-Agent.** It used to embed a personal
+  email, which would have been public once the repo was. Now it's read
+  from `ABQ_CONTACT` (a repo *variable* in CI) and omitted if unset.
+
+## Site v2 (Dec 2026)
+
+- **Data split**: `data/index.json` (all places, slim per-inspection
+  records for filtering: 274 KB, 41 KB gzipped) plus
+  `data/places/<id>.json` loaded on demand. Replaced a 3.5 MB GeoJSON.
+- **Everything in the URL hash** (`q`, `r`, `t`, `d`, `w`, `c`, `sort`,
+  `place`), so any view can be shared. Opening a place pushes a history
+  entry (Back closes it); filter changes replace the entry.
+- **Clusters are neutral, with a ring showing the result mix.** Coloring a
+  cluster by its worst member turned nearly every cluster red at city zoom,
+  which misrepresents the data.
+- **Tiles: standard OpenStreetMap.** CARTO basemaps were tried and now
+  return "API KEY REQUIRED" tiles. Dark mode inverts the OSM tile pane
+  with a CSS filter instead of loading a second tile set.
+- **Data quirk found**: 5 violations (older backfill reports) parse with an
+  empty `category`, and their `item` text looks like inspector notes
+  rather than a violation title. They're kept in the data but left out of
+  the category filter and shown without a category chip. Worth a parser
+  look sometime.
+- **Browser-tested** with Playwright (desktop, mobile 390px, dark mode):
+  41 checks covering search, filters, deep links, back/forward, Escape,
+  near me (mocked geolocation), PDF links, About page, and downloads.

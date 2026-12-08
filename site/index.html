@@ -2,88 +2,134 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ABQ Restaurant Inspections</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🍔</text></svg>">
+<meta name="description" content="Map and search Albuquerque restaurant health inspection results: closures, failed inspections and violations from the City's weekly reports, with history.">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181d" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ABQ Restaurant Inspections">
+<meta property="og:description" content="Map and search Albuquerque restaurant health inspection results, closures and violations, updated weekly.">
+<meta property="og:image" content="{{SITE_URL}}og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/atom+xml" title="Closures and unsatisfactory inspections" href="feed.xml">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
-      integrity="sha384-c6Rcwz4e4CITMbu/NBmnNS8yN2sC3cUElMEMfP3vqqKFp7GOYaaBBCqmaWBjmkjb" crossorigin="anonymous"/>
+      integrity="sha384-c6Rcwz4e4CITMbu/NBmnNS8yN2sC3cUElMEMfP3vqqKFp7GOYaaBBCqmaWBjmkjb" crossorigin="anonymous">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css"
+      integrity="sha384-pmjIAcz2bAn0xukfxADbZIb3t8oRT9Sv0rvO+BR5Csr6Dhqq+nZs59P0pPKQJkEV" crossorigin="anonymous">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
-
-<header id="app-header">
-  <h1>ABQ Restaurant Inspections</h1>
-  <div id="report-meta">Loading…</div>
-  <button id="filter-toggle" aria-expanded="false" aria-controls="filters">Filters</button>
+<body class="view-list">
+<a class="skip-link" href="#results">Skip to results</a>
+<header class="topbar">
+  <a class="brand" href="./" aria-label="ABQ Restaurant Inspections, home">
+    <img src="favicon.svg" alt="" width="26" height="26">
+    <span class="brand-text">ABQ Restaurant Inspections</span>
+  </a>
+  <div class="search">
+    <label for="q" class="visually-hidden">Search restaurants by name or address</label>
+    <input type="search" id="q" placeholder="Search name or address" autocomplete="off" spellcheck="false">
+  </div>
+  <nav class="topnav">
+    <a href="about.html">About</a>
+  </nav>
 </header>
 
-<aside id="filters" aria-label="Filters">
-  <div class="filter-group">
-    <h2>Result</h2>
-    <label><input type="checkbox" class="f-result" value="approved" checked> <span class="pip pip-approved"></span> Approved</label>
-    <label><input type="checkbox" class="f-result" value="conditional" checked> <span class="pip pip-conditional"></span> Conditional</label>
-    <label><input type="checkbox" class="f-result" value="unsatisfactory" checked> <span class="pip pip-unsatisfactory"></span> Unsatisfactory</label>
-    <label><input type="checkbox" class="f-result" value="closure" checked> <span class="pip pip-closure"></span> Closed</label>
-  </div>
+<div class="layout">
+  <aside id="panel" aria-label="Restaurants">
+    <section id="list-view">
+      <div id="summary" class="card" aria-live="polite">Loading inspection data…</div>
+      <div id="alerts" class="card" hidden></div>
 
-  <div class="filter-group">
-    <h2>Date range</h2>
-    <select id="f-daterange">
-      <option value="7">Last week</option>
-      <option value="30">Last 30 days</option>
-      <option value="90">Last 90 days</option>
-      <option value="all" selected>All time</option>
-    </select>
-  </div>
+      <div class="toolbar">
+        <button type="button" id="filters-btn" class="btn" aria-expanded="false" aria-controls="filters">
+          Filters <span id="filters-badge" class="pill" hidden></span>
+        </button>
+        <label class="visually-hidden" for="sort">Sort by</label>
+        <select id="sort" class="btn">
+          <option value="recent">Most recent</option>
+          <option value="severity">Worst result first</option>
+          <option value="name">Name A–Z</option>
+          <option value="near" disabled>Nearest</option>
+        </select>
+        <button type="button" id="near-btn" class="btn" title="Sort by distance from you">
+          <span aria-hidden="true">◎</span> Near me
+        </button>
+      </div>
 
-  <div class="filter-group">
-    <h2>Reports</h2>
-    <div class="report-bulk">
-      <button type="button" id="f-reports-all">All</button>
-      <button type="button" id="f-reports-none">None</button>
-    </div>
-    <div id="f-reports" class="report-list"></div>
-  </div>
+      <form id="filters" class="card filters" hidden onsubmit="return false">
+        <fieldset>
+          <legend>Result</legend>
+          <label><input type="checkbox" name="result" value="approved" checked> <span class="dot approved"></span> Approved</label>
+          <label><input type="checkbox" name="result" value="conditional" checked> <span class="dot conditional"></span> Conditional</label>
+          <label><input type="checkbox" name="result" value="unsatisfactory" checked> <span class="dot unsatisfactory"></span> Unsatisfactory</label>
+          <label><input type="checkbox" name="result" value="closure" checked> <span class="dot closure"></span> Closed</label>
+        </fieldset>
+        <fieldset>
+          <legend>Inspection type</legend>
+          <label><input type="checkbox" name="type" value="routine" checked> Routine</label>
+          <label><input type="checkbox" name="type" value="complaint" checked> Complaint</label>
+          <label><input type="checkbox" name="type" value="other" checked> Other</label>
+        </fieldset>
+        <div class="field">
+          <label for="days">Inspected within</label>
+          <select id="days">
+            <option value="">All time</option>
+            <option value="7">Last week</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="365">Last year</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="category">Violation category</label>
+          <select id="category"><option value="">Any category</option></select>
+        </div>
+        <details class="field">
+          <summary>Weekly reports <span id="weeks-summary" class="muted"></span></summary>
+          <div class="row">
+            <button type="button" id="weeks-all" class="btn small">All</button>
+            <button type="button" id="weeks-none" class="btn small">None</button>
+          </div>
+          <div id="weeks" class="weeks"></div>
+        </details>
+        <p class="hint">A restaurant is shown if <em>any</em> of its inspections matches every filter. Its color is its most recent result.</p>
+        <button type="button" id="reset" class="btn">Reset filters</button>
+      </form>
 
-  <div class="filter-group">
-    <h2>Inspection type</h2>
-    <label><input type="checkbox" class="f-type" value="routine" checked> Routine</label>
-    <label><input type="checkbox" class="f-type" value="complaint" checked> Complaint</label>
-    <label><input type="checkbox" class="f-type" value="other" checked> Other</label>
-  </div>
+      <p id="count" class="count" aria-live="polite"></p>
+      <ul id="results" class="results" tabindex="-1"></ul>
+      <button type="button" id="more" class="btn more" hidden>Show more</button>
+      <p class="panel-foot">Unofficial; not affiliated with the City of Albuquerque. Statuses are as of each weekly report.
+        <a href="about.html">About this data</a></p>
+    </section>
 
-  <div class="filter-group">
-    <h2>Violation category</h2>
-    <select id="f-category">
-      <option value="">Any category</option>
-    </select>
-  </div>
+    <section id="detail-view" hidden aria-live="polite"></section>
+  </aside>
 
-  <div class="filter-group">
-    <h2>Name search</h2>
-    <input type="search" id="f-name" placeholder="e.g. Pizza">
-  </div>
+  <main id="map" aria-label="Map of inspected restaurants"></main>
+</div>
 
-  <div class="filter-group">
-    <button id="f-reset">Reset filters</button>
-  </div>
+<nav class="mobile-switch" aria-label="View">
+  <button type="button" data-view="list" aria-pressed="true">List</button>
+  <button type="button" data-view="map" aria-pressed="false">Map</button>
+</nav>
 
-  <div id="filter-count"></div>
-</aside>
-
-<main>
-  <div id="map"></div>
-</main>
-
-<footer id="disclaimer">
-  Statuses reflect each report's release date and may not be current — a closure is often temporary
-  and a facility's status can change before the next report. The
+<footer class="disclaimer">
+  Unofficial and independent; not affiliated with the City of Albuquerque. Statuses are as of each weekly report and may
+  have changed since: closures are often temporary. The
   <a href="https://www.cabq.gov/environmentalhealth/food-safety/food-inspections" target="_blank" rel="noopener">City of Albuquerque Environmental Health Department</a>
-  is the official source of record. This is an independent project, not affiliated with the City of Albuquerque.
+  is the official source. <a href="about.html">About this data</a>
 </footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
         integrity="sha384-NElt3Op+9NBMCYaef5HxeJmU4Xeard/Lku8ek6hoPTvYkQPh3zLIrJP7KiRocsxO"
+        crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"
+        integrity="sha384-eXVCORTRlv4FUUgS/xmOyr66XBVraen8ATNLMESp92FKXLAMiKkerixTiBvXriZr"
         crossorigin="anonymous"></script>
 <script src="app.js"></script>
 </body>

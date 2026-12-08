@@ -1,335 +1,789 @@
 (function () {
   "use strict";
 
-  var RESULT_ORDER = ["approved", "conditional", "unsatisfactory", "closure"];
-  var RESULT_COLOR = {
-    approved: "#2e7d32",
-    conditional: "#f9a825",
-    unsatisfactory: "#ef6c00",
-    closure: "#c62828",
-  };
+  // ------------------------------------------------------------------
+  // Constants
+  // ------------------------------------------------------------------
 
-  var map = L.map("map", { zoomControl: true }).setView([35.0844, -106.6504], 12);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  var RESULTS = ["approved", "conditional", "unsatisfactory", "closure"];
+  var TYPES = ["routine", "complaint", "other"];
+  var RESULT_LABEL = {
+    approved: "Approved",
+    conditional: "Conditional",
+    unsatisfactory: "Unsatisfactory",
+    closure: "Closed",
+  };
+  var SEVERITY = { approved: 0, conditional: 1, unsatisfactory: 2, closure: 3 };
+  var PAGE_SIZE = 150;
+  var ABQ_CENTER = [35.0844, -106.6504];
+
+  // ------------------------------------------------------------------
+  // State (mirrored into the URL hash, so every view is linkable)
+  // ------------------------------------------------------------------
+
+  function defaultState() {
+    return {
+      q: "",
+      results: new Set(RESULTS),
+      types: new Set(TYPES),
+      days: null,
+      weeks: null, // null = every report
+      category: "",
+      sort: "recent",
+      place: null,
+    };
+  }
+
+  var state = defaultState();
+  var meta = null; // latest.json
+  var places = []; // index.json places
+  var placeById = {};
+  var markerById = {};
+  var refDate = null; // newest report's week_end, the "today" for date filters
+  var userLoc = null;
+  var userMarker = null;
+  var shownLimit = PAGE_SIZE;
+  var detailCache = {};
+  var selectedMarker = null;
+  var lastListScroll = 0;
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ------------------------------------------------------------------
+  // Helpers
+  // ------------------------------------------------------------------
+
+  function esc(s) {
+    if (s == null) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function parseDate(iso) { return new Date(iso + "T00:00:00Z"); }
+
+  var dateFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  var shortFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  function fmtDate(iso) { return iso ? dateFmt.format(parseDate(iso)) : ""; }
+  function fmtShort(iso) { return iso ? shortFmt.format(parseDate(iso)) : ""; }
+  function fmtRange(a, b) { return fmtShort(a) + " – " + fmtDate(b); }
+
+  function daysBetween(a, b) { return Math.round((a - b) / 86400000); }
+
+  function badge(result, text) {
+    return '<span class="badge ' + esc(result) + '">' + esc(text || RESULT_LABEL[result] || result) + "</span>";
+  }
+
+  function plural(n, word, pl) { return n + " " + (n === 1 ? word : (pl || word + "s")); }
+
+  function distanceKm(lat1, lon1, lat2, lon2) {
+    var R = 6371, toRad = Math.PI / 180;
+    var dLat = (lat2 - lat1) * toRad, dLon = (lon2 - lon1) * toRad;
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
+  function fmtDistance(km) {
+    var mi = km * 0.621371;
+    return mi < 0.1 ? Math.round(mi * 5280) + " ft" : mi.toFixed(mi < 10 ? 1 : 0) + " mi";
+  }
+
+  function isMobile() { return window.matchMedia("(max-width: 760px)").matches; }
+
+  // ------------------------------------------------------------------
+  // URL hash <-> state
+  // ------------------------------------------------------------------
+
+  function setFromList(value, allowed) {
+    var s = new Set(value.split(",").filter(function (v) { return allowed.indexOf(v) !== -1; }));
+    return s;
+  }
+
+  function readHash() {
+    var p = new URLSearchParams(location.hash.replace(/^#/, ""));
+    var s = defaultState();
+    if (p.get("q")) s.q = p.get("q");
+    if (p.has("r")) s.results = setFromList(p.get("r"), RESULTS);
+    if (p.has("t")) s.types = setFromList(p.get("t"), TYPES);
+    if (p.get("d") && /^\d+$/.test(p.get("d"))) s.days = parseInt(p.get("d"), 10);
+    if (p.has("w")) s.weeks = new Set(p.get("w").split(",").filter(Boolean));
+    if (p.get("c")) s.category = p.get("c");
+    if (p.get("sort") && ["recent", "severity", "name", "near"].indexOf(p.get("sort")) !== -1) s.sort = p.get("sort");
+    if (s.sort === "near" && !userLoc) s.sort = "recent";
+    if (p.get("place")) s.place = p.get("place");
+    return s;
+  }
+
+  function hashFor(s) {
+    var p = new URLSearchParams();
+    if (s.q) p.set("q", s.q);
+    if (s.results.size !== RESULTS.length) p.set("r", Array.from(s.results).join(","));
+    if (s.types.size !== TYPES.length) p.set("t", Array.from(s.types).join(","));
+    if (s.days) p.set("d", String(s.days));
+    if (s.weeks) p.set("w", Array.from(s.weeks).join(","));
+    if (s.category) p.set("c", s.category);
+    if (s.sort !== "recent") p.set("sort", s.sort);
+    if (s.place) p.set("place", s.place);
+    var str = p.toString();
+    return str ? "#" + str : "";
+  }
+
+  function writeHash(push) {
+    var h = hashFor(state);
+    if (h === location.hash || (h === "" && !location.hash)) return;
+    var url = location.pathname + location.search + h;
+    // fromList marks entries the app pushed, so the detail view's Back
+    // button can use browser history instead of stacking new entries.
+    if (push) history.pushState({ fromList: true }, "", url);
+    else history.replaceState(null, "", url);
+  }
+
+  // ------------------------------------------------------------------
+  // Map
+  // ------------------------------------------------------------------
+
+  var map = L.map("map", { zoomControl: true, attributionControl: true }).setView(ABQ_CENTER, 12);
+  // Standard OpenStreetMap tiles (no API key). In dark mode, style.css
+  // inverts the tile pane rather than loading a second tile set.
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   }).addTo(map);
 
-  var markerLayer = L.layerGroup().addTo(map);
-  var allEntries = []; // { feature, marker }
-  var latestMeta = null;
+  var cluster = L.markerClusterGroup({
+    showCoverageOnHover: false,
+    maxClusterRadius: 42,
+    spiderfyOnMaxZoom: true,
+    chunkedLoading: true,
+    // Neutral cluster with a ring showing the mix of most-recent results
+    // (coloring a cluster by its worst member would paint most of the city red).
+    iconCreateFunction: function (c) {
+      var counts = { approved: 0, conditional: 0, unsatisfactory: 0, closure: 0 };
+      c.getAllChildMarkers().forEach(function (m) { counts[m.options.result]++; });
+      var n = c.getChildCount();
+      var at = 0, stops = [];
+      RESULTS.forEach(function (r) {
+        if (!counts[r]) return;
+        var end = at + (counts[r] / n) * 100;
+        stops.push("var(--pin-" + r + ") " + at.toFixed(2) + "% " + end.toFixed(2) + "%");
+        at = end;
+      });
+      var size = n < 10 ? 34 : n < 50 ? 40 : 46;
+      var label = n + " restaurants: " + RESULTS.filter(function (r) { return counts[r]; })
+        .map(function (r) { return counts[r] + " " + RESULT_LABEL[r].toLowerCase(); }).join(", ");
+      return L.divIcon({
+        html: '<span class="cluster-ring" style="background:conic-gradient(' + stops.join(",") + ')"></span><span class="cluster-n" title="' + esc(label) + '">' + n + "</span>",
+        className: "cluster",
+        iconSize: [size, size],
+      });
+    },
+  });
+  map.addLayer(cluster);
+  window.abqMap = map; // handy in the console and for browser tests
 
-  var filters = {
-    results: new Set(RESULT_ORDER),
-    types: new Set(["routine", "complaint", "other"]),
-    dateRangeDays: null, // null = all time
-    reports: null, // Set of report week_start strings; null = every report
-    category: "",
-    name: "",
+  var GLYPH = { approved: "", conditional: "", unsatisfactory: "!", closure: "×" };
+  function markerIcon(result) {
+    var size = { approved: 14, conditional: 16, unsatisfactory: 20, closure: 22 }[result] || 14;
+    return L.divIcon({
+      className: "pin pin-" + result,
+      html: "<span>" + GLYPH[result] + "</span>",
+      iconSize: [size, size],
+    });
+  }
+
+  function buildMarkers() {
+    places.forEach(function (p) {
+      if (p.lat == null || p.lon == null) return;
+      var m = L.marker([p.lat, p.lon], {
+        icon: markerIcon(p.latest_result),
+        title: p.name + " — " + RESULT_LABEL[p.latest_result],
+        alt: p.name,
+        keyboard: true,
+        riseOnHover: true,
+        result: p.latest_result,
+        zIndexOffset: SEVERITY[p.latest_result] * 100,
+      });
+      m.on("click", function () { selectPlace(p.id, { from: "map" }); });
+      markerById[p.id] = m;
+    });
+  }
+
+  var legend = L.control({ position: "bottomleft" });
+  legend.onAdd = function () {
+    var div = L.DomUtil.create("div", "legend");
+    div.innerHTML = RESULTS.map(function (r) {
+      return '<span><i class="pin pin-' + r + ' legend-pin"><span>' + GLYPH[r] + "</span></i>" + RESULT_LABEL[r] + "</span>";
+    }).join("");
+    div.setAttribute("aria-hidden", "true");
+    return div;
   };
+  legend.addTo(map);
 
-  // --------------------------------------------------------------------
-  // Data loading
-  // --------------------------------------------------------------------
-
-  Promise.all([
-    fetch("data/establishments.geojson").then(function (r) { return r.json(); }),
-    fetch("data/latest.json").then(function (r) { return r.json(); }),
-  ]).then(function (results) {
-    var geojson = results[0];
-    latestMeta = results[1];
-    renderReportMeta(latestMeta);
-    populateReportOptions(latestMeta.reports || []);
-    populateCategoryOptions(geojson.features);
-    buildMarkers(geojson.features);
-    applyFilters();
-  }).catch(function (err) {
-    document.getElementById("report-meta").textContent = "Failed to load inspection data.";
-    console.error(err);
-  });
-
-  function renderReportMeta(meta) {
-    var el = document.getElementById("report-meta");
-    var text = "Week of " + meta.week_start + " to " + meta.week_end;
-    if (meta.amended_on) text += " (amended " + meta.amended_on + ")";
-    text += " — " + meta.num_establishments_published + " establishments mapped";
-    if (meta.unpublished && meta.unpublished.length) {
-      text += ", " + meta.unpublished.length + " not yet geocoded";
-    }
-    el.textContent = text;
-  }
-
-  function populateReportOptions(reports) {
-    var list = document.getElementById("f-reports");
-    reports.forEach(function (r) {
-      var label = document.createElement("label");
-      var cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.className = "f-report";
-      cb.value = r.week_start;
-      cb.checked = true;
-      cb.addEventListener("change", syncReportFilter);
-      label.appendChild(cb);
-      var text = " " + r.week_start + " to " + r.week_end;
-      var count = document.createElement("span");
-      count.className = "report-count";
-      count.textContent = r.num_inspections;
-      label.appendChild(document.createTextNode(text));
-      label.appendChild(count);
-      if (r.amended_on) label.title = "Amended " + r.amended_on;
-      list.appendChild(label);
-    });
-  }
-
-  function syncReportFilter() {
-    var boxes = Array.prototype.slice.call(document.querySelectorAll(".f-report"));
-    var checked = boxes.filter(function (c) { return c.checked; });
-    filters.reports = checked.length === boxes.length
-      ? null
-      : new Set(checked.map(function (c) { return c.value; }));
-    applyFilters();
-  }
-
-  function setAllReports(checked) {
-    document.querySelectorAll(".f-report").forEach(function (cb) { cb.checked = checked; });
-  }
-
-  function populateCategoryOptions(features) {
-    var categories = new Set();
-    features.forEach(function (f) {
-      (f.properties.violation_categories || []).forEach(function (c) { categories.add(c); });
-    });
-    var select = document.getElementById("f-category");
-    Array.from(categories).sort().forEach(function (c) {
-      var opt = document.createElement("option");
-      opt.value = c;
-      opt.textContent = c;
-      select.appendChild(opt);
-    });
-  }
-
-  // --------------------------------------------------------------------
-  // Marker placement (fan out establishments that share an address so they
-  // never stack invisibly on top of each other, e.g. Isotopes Park's
-  // several concession-stand permits all at the same street address)
-  // --------------------------------------------------------------------
-
-  function buildMarkers(features) {
-    var groups = {};
-    features.forEach(function (f) {
-      var key = f.geometry.coordinates[1].toFixed(6) + "," + f.geometry.coordinates[0].toFixed(6);
-      (groups[key] = groups[key] || []).push(f);
-    });
-
-    Object.keys(groups).forEach(function (key) {
-      var group = groups[key];
-      var n = group.length;
-      group.forEach(function (feature, i) {
-        var lat = feature.geometry.coordinates[1];
-        var lon = feature.geometry.coordinates[0];
-        if (n > 1) {
-          var angle = (2 * Math.PI * i) / n;
-          var offsetDeg = 0.00035; // ~35m, enough to separate pins at normal zoom
-          lat += offsetDeg * Math.cos(angle);
-          lon += (offsetDeg * Math.sin(angle)) / Math.cos((lat * Math.PI) / 180);
-        }
-        var marker = L.circleMarker([lat, lon], markerStyle(feature.properties.latest_result));
-        marker.bindPopup(function () { return buildPopupHtml(feature); }, { maxWidth: 320 });
-        markerLayer.addLayer(marker);
-        allEntries.push({ feature: feature, marker: marker });
+  function highlightMarker(id) {
+    if (selectedMarker && selectedMarker.getElement()) selectedMarker.getElement().classList.remove("selected");
+    selectedMarker = id ? markerById[id] || null : null;
+    if (!selectedMarker) return;
+    var m = selectedMarker;
+    var mark = function () { if (m.getElement()) m.getElement().classList.add("selected"); };
+    if (cluster.hasLayer(m)) {
+      cluster.zoomToShowLayer(m, function () {
+        if (map.getZoom() < 15) map.setView(m.getLatLng(), 16);
+        mark();
       });
-    });
-  }
-
-  function markerStyle(result) {
-    return {
-      radius: 8,
-      weight: 1.5,
-      color: "#333",
-      fillColor: RESULT_COLOR[result] || "#999",
-      fillOpacity: 0.9,
-    };
-  }
-
-  // --------------------------------------------------------------------
-  // Popup content
-  // --------------------------------------------------------------------
-
-  function escapeHtml(s) {
-    if (s == null) return "";
-    return String(s)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function buildPopupHtml(feature) {
-    var p = feature.properties;
-    var html = '<div class="insp-popup">';
-    html += "<h3>" + escapeHtml(p.name) + "</h3>";
-    html += '<div class="address">' + escapeHtml(p.address) + "</div>";
-    html += resultBadge(p.latest_result, p.latest_result_label) + " as of " + escapeHtml(p.latest_date);
-
-    html += '<div class="history-list">';
-    p.history.forEach(function (h, idx) {
-      html += '<div class="history-entry">';
-      html += '<div class="meta"><span>' + escapeHtml(h.date) + " &mdash; " + escapeHtml(h.inspection_type) + "</span>";
-      html += resultBadge(h.result, h.result_label) + "</div>";
-      if (h.venue_name) html += '<div class="venue">' + escapeHtml(h.venue_name) + "</div>";
-      if (h.complaint_substantiated !== null) {
-        html += '<div class="complaint-note">Complaint ' +
-          (h.complaint_substantiated ? "substantiated" : "unsubstantiated") + "</div>";
-      }
-      if (h.notes) {
-        html += '<div class="complaint-note">' + escapeHtml(h.notes).replace(/\n/g, "<br>") + "</div>";
-      }
-      h.violations.forEach(function (v, vidx) {
-        var codeId = "code-" + idx + "-" + vidx;
-        html += '<div class="violation">';
-        html += '<div class="item">' + escapeHtml(v.item) + "</div>";
-        if (v.observed) html += '<div class="observed">' + escapeHtml(v.observed) + "</div>";
-        if (v.corrected_on_site) html += '<div class="corrected">Corrected on site</div>';
-        if (v.code_text) {
-          html += '<button class="details-toggle" data-target="' + codeId + '">details</button>';
-          html += '<div class="code-text" id="' + codeId + '">' + escapeHtml(v.code_text) + "</div>";
-        }
-        html += "</div>";
-      });
-      html += '<div class="pdf-link"><a href="' + escapeHtml(h.pdf_url) + '" target="_blank" rel="noopener">View inspection report (page ' +
-        escapeHtml(h.pdf_page) + ")</a></div>";
-      html += "</div>"; // history-entry
-    });
-    html += "</div>"; // history-list
-    html += "</div>"; // insp-popup
-    return html;
-  }
-
-  function resultBadge(result, label) {
-    return '<span class="result-badge ' + result + '">' + escapeHtml(label) + "</span>";
-  }
-
-  map.on("popupopen", function (e) {
-    var el = e.popup.getElement();
-    if (!el) return;
-    el.querySelectorAll(".details-toggle").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        var target = document.getElementById(btn.getAttribute("data-target"));
-        if (target) target.classList.toggle("open");
-      });
-    });
-  });
-
-  // --------------------------------------------------------------------
-  // Filtering
-  // --------------------------------------------------------------------
-
-  function inspectionMatchesFilters(h) {
-    if (!filters.results.has(h.result)) return false;
-    if (!filters.types.has(h.inspection_type_bucket)) return false;
-    if (filters.reports && !filters.reports.has(h.report_week_start)) return false;
-    if (filters.category && h.violations.every(function (v) { return v.category !== filters.category; })) {
-      return false;
+    } else {
+      map.setView(m.getLatLng(), Math.max(map.getZoom(), 16));
     }
-    if (filters.dateRangeDays !== null && latestMeta) {
-      var ref = new Date(latestMeta.week_end + "T00:00:00Z");
-      var d = new Date(h.date + "T00:00:00Z");
-      var diffDays = Math.abs((ref - d) / 86400000);
-      if (diffDays > filters.dateRangeDays) return false;
-    }
+    mark();
+  }
+
+  // ------------------------------------------------------------------
+  // Filtering & sorting
+  // ------------------------------------------------------------------
+
+  function inspectionMatches(h) {
+    if (!state.results.has(h.result)) return false;
+    if (!state.types.has(h.type)) return false;
+    if (state.weeks && !state.weeks.has(h.week)) return false;
+    if (state.category && h.categories.indexOf(state.category) === -1) return false;
+    if (state.days && refDate && daysBetween(refDate, parseDate(h.date)) > state.days) return false;
     return true;
   }
 
-  function featureVisible(feature) {
-    var p = feature.properties;
-    if (filters.name && p.name.toLowerCase().indexOf(filters.name) === -1) return false;
-    return p.history.some(inspectionMatchesFilters);
+  function textMatches(p, words) {
+    if (!words.length) return true;
+    var hay = p._search;
+    return words.every(function (w) { return hay.indexOf(w) !== -1; });
   }
 
-  function applyFilters() {
-    var shown = 0;
-    allEntries.forEach(function (entry) {
-      var visible = featureVisible(entry.feature);
-      if (visible) {
-        if (!markerLayer.hasLayer(entry.marker)) markerLayer.addLayer(entry.marker);
-        shown++;
-      } else {
-        if (markerLayer.hasLayer(entry.marker)) markerLayer.removeLayer(entry.marker);
+  function worstRecent(p) {
+    return p.history.reduce(function (acc, h) { return Math.max(acc, SEVERITY[h.result]); }, 0);
+  }
+
+  function filtered() {
+    var words = state.q.toLowerCase().split(/\s+/).filter(Boolean);
+    var out = places.filter(function (p) {
+      return textMatches(p, words) && p.history.some(inspectionMatches);
+    });
+    var byName = function (a, b) { return a.name.localeCompare(b.name); };
+    if (state.sort === "name") out.sort(byName);
+    else if (state.sort === "severity") {
+      out.sort(function (a, b) {
+        return (SEVERITY[b.latest_result] - SEVERITY[a.latest_result]) ||
+          (worstRecent(b) - worstRecent(a)) || b.latest_date.localeCompare(a.latest_date) || byName(a, b);
+      });
+    } else if (state.sort === "near" && userLoc) {
+      out.forEach(function (p) {
+        p._dist = p.lat == null ? Infinity : distanceKm(userLoc[0], userLoc[1], p.lat, p.lon);
+      });
+      out.sort(function (a, b) { return a._dist - b._dist; });
+    } else {
+      out.sort(function (a, b) { return b.latest_date.localeCompare(a.latest_date) || byName(a, b); });
+    }
+    return out;
+  }
+
+  function activeFilterCount() {
+    var n = 0;
+    if (state.results.size !== RESULTS.length) n++;
+    if (state.types.size !== TYPES.length) n++;
+    if (state.days) n++;
+    if (state.weeks) n++;
+    if (state.category) n++;
+    return n;
+  }
+
+  // ------------------------------------------------------------------
+  // Rendering
+  // ------------------------------------------------------------------
+
+  function render(opts) {
+    opts = opts || {};
+    var list = filtered();
+
+    // Map markers
+    var visible = [];
+    list.forEach(function (p) { if (markerById[p.id]) visible.push(markerById[p.id]); });
+    cluster.clearLayers();
+    cluster.addLayers(visible);
+    if (selectedMarker && selectedMarker.getElement()) selectedMarker.getElement().classList.add("selected");
+
+    // Count + filter badge
+    var unmapped = list.filter(function (p) { return !markerById[p.id]; }).length;
+    var countText = "Showing " + plural(list.length, "restaurant") + " of " + places.length;
+    if (unmapped) countText += " (" + unmapped + " not on the map)";
+    $("count").textContent = countText;
+    var n = activeFilterCount();
+    $("filters-badge").hidden = n === 0;
+    $("filters-badge").textContent = n;
+
+    // List
+    if (!opts.keepLimit) shownLimit = PAGE_SIZE;
+    var ul = $("results");
+    var html = list.slice(0, shownLimit).map(listItemHtml).join("");
+    if (!list.length) {
+      html = '<li class="empty">No restaurants match. <button type="button" class="linklike" data-action="reset">Reset filters</button></li>';
+    }
+    ul.innerHTML = html;
+    $("more").hidden = list.length <= shownLimit;
+    $("more").textContent = "Show " + Math.min(PAGE_SIZE, list.length - shownLimit) + " more";
+  }
+
+  function listItemHtml(p) {
+    var last = p.history[0];
+    var extra = [];
+    if (p.history.length > 1) extra.push(plural(p.history.length, "inspection"));
+    if (last.num_violations) extra.push(plural(last.num_violations, "violation") + " last time");
+    if (p.lat == null) extra.push("not on map");
+    var dist = state.sort === "near" && p._dist != null && isFinite(p._dist) ? '<span class="dist">' + fmtDistance(p._dist) + "</span>" : "";
+    return '<li><button type="button" class="result-item" data-id="' + esc(p.id) + '">' +
+      '<span class="ri-main"><span class="ri-name">' + esc(p.name) + "</span>" +
+      '<span class="ri-addr">' + esc(p.address) + "</span>" +
+      (extra.length ? '<span class="ri-extra">' + esc(extra.join(" · ")) + "</span>" : "") + "</span>" +
+      '<span class="ri-side">' + badge(p.latest_result) + '<span class="ri-date">' + esc(fmtDate(p.latest_date)) + "</span>" + dist + "</span>" +
+      "</button></li>";
+  }
+
+  function renderSummary() {
+    var lw = meta.latest_week;
+    var c = lw.by_result;
+    var parts = [];
+    RESULTS.forEach(function (r) {
+      if (c[r]) parts.push('<span class="stat">' + badge(r, c[r] + " " + RESULT_LABEL[r].toLowerCase()) + "</span>");
+    });
+    $("summary").innerHTML =
+      '<div class="summary-head"><span>Latest report</span><strong>' + esc(fmtRange(meta.week_start, meta.week_end)) + "</strong>" +
+      (meta.amended_on ? '<span class="muted">amended ' + esc(fmtDate(meta.amended_on)) + "</span>" : "") + "</div>" +
+      '<div class="stats">' + plural(lw.inspections, "inspection") + ": " + parts.join(" ") + "</div>" +
+      '<div class="muted small">' + plural(meta.num_establishments_total, "restaurant") + " and " +
+      plural(meta.num_inspections, "inspection") + " across " + plural(meta.reports.length, "weekly report") +
+      ' since ' + esc(fmtDate(meta.reports[meta.reports.length - 1].week_start)) + "</div>";
+  }
+
+  function renderAlerts() {
+    if (!refDate) return;
+    var recent = [];
+    places.forEach(function (p) {
+      for (var i = 0; i < p.history.length; i++) {
+        var h = p.history[i];
+        if ((h.result === "closure" || h.result === "unsatisfactory") && daysBetween(refDate, parseDate(h.date)) <= 30) {
+          recent.push({ p: p, h: h });
+          break;
+        }
       }
     });
-    var countEl = document.getElementById("filter-count");
-    if (countEl) countEl.textContent = "Showing " + shown + " of " + allEntries.length + " establishments";
+    if (!recent.length) { $("alerts").hidden = true; return; }
+    recent.sort(function (a, b) {
+      return (SEVERITY[b.h.result] - SEVERITY[a.h.result]) || b.h.date.localeCompare(a.h.date);
+    });
+    var shown = recent.slice(0, 6);
+    $("alerts").innerHTML =
+      '<div class="alerts-head"><h2>Closures &amp; failed inspections, last 30 days</h2>' +
+      '<button type="button" class="linklike" data-action="show-recent-bad">See all ' + recent.length + "</button></div>" +
+      '<ul class="alert-list">' + shown.map(function (x) {
+        return '<li><button type="button" class="alert-item" data-id="' + esc(x.p.id) + '">' +
+          badge(x.h.result) + ' <span class="ai-name">' + esc(x.p.name) + '</span><span class="ai-date">' + esc(fmtShort(x.h.date)) + "</span></button></li>";
+      }).join("") + "</ul>";
+    $("alerts").hidden = false;
   }
 
-  // --------------------------------------------------------------------
-  // Filter UI wiring
-  // --------------------------------------------------------------------
+  // ------------------------------------------------------------------
+  // Detail view
+  // ------------------------------------------------------------------
 
-  document.querySelectorAll(".f-result").forEach(function (cb) {
-    cb.addEventListener("change", function () {
-      filters.results = new Set(
-        Array.prototype.slice.call(document.querySelectorAll(".f-result:checked")).map(function (c) { return c.value; })
-      );
-      applyFilters();
+  function loadDetail(id) {
+    if (detailCache[id]) return Promise.resolve(detailCache[id]);
+    return fetch("data/places/" + encodeURIComponent(id) + ".json").then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function (d) { detailCache[id] = d; return d; });
+  }
+
+  function selectPlace(id, opts) {
+    opts = opts || {};
+    if (!placeById[id]) return;
+    var changed = state.place !== id;
+    state.place = id;
+    if (changed) writeHash(true);
+    showDetail(id, opts);
+  }
+
+  function showDetail(id, opts) {
+    opts = opts || {};
+    var p = placeById[id];
+    if (!p) { closeDetail(); return; }
+    if (!$("list-view").hidden) lastListScroll = $("panel").scrollTop;
+    $("list-view").hidden = true;
+    var dv = $("detail-view");
+    dv.hidden = false;
+    dv.innerHTML = detailHeaderHtml(p) + '<p class="muted">Loading inspection history…</p>';
+    document.title = p.name + " · ABQ Restaurant Inspections";
+    if (opts.from === "map" && isMobile()) setMobileView("list");
+    $("panel").scrollTop = 0;
+    highlightMarker(id);
+    loadDetail(id).then(function (d) {
+      if (state.place !== id) return;
+      dv.innerHTML = detailHeaderHtml(p) + detailBodyHtml(d);
+      var h = dv.querySelector("h2");
+      if (h && opts.focus !== false) h.focus({ preventScroll: true });
+    }).catch(function () {
+      dv.innerHTML = detailHeaderHtml(p) + '<p class="error">Couldn’t load this restaurant’s history. Try reloading the page.</p>';
     });
-  });
+  }
 
-  document.querySelectorAll(".f-type").forEach(function (cb) {
-    cb.addEventListener("change", function () {
-      filters.types = new Set(
-        Array.prototype.slice.call(document.querySelectorAll(".f-type:checked")).map(function (c) { return c.value; })
-      );
-      applyFilters();
+  function detailHeaderHtml(p) {
+    var mapsUrl = p.lat != null
+      ? "https://www.openstreetmap.org/?mlat=" + p.lat + "&mlon=" + p.lon + "#map=18/" + p.lat + "/" + p.lon
+      : "https://www.openstreetmap.org/search?query=" + encodeURIComponent(p.address + ", Albuquerque NM");
+    var dirUrl = "https://www.google.com/maps/dir/?api=1&destination=" +
+      encodeURIComponent(p.lat != null ? p.lat + "," + p.lon : p.address + ", Albuquerque NM");
+    return '<button type="button" class="btn back" data-action="back"><span aria-hidden="true">←</span> All restaurants</button>' +
+      '<h2 class="detail-name" tabindex="-1">' + esc(p.name) + "</h2>" +
+      '<p class="detail-addr">' + esc(p.address) + "</p>" +
+      '<div class="detail-status">' + badge(p.latest_result) + " <span>most recent result, " + esc(fmtDate(p.latest_date)) + "</span></div>" +
+      '<div class="detail-actions">' +
+      (p.lat != null ? '<button type="button" class="btn small" data-action="show-on-map">Show on map</button>' : "") +
+      '<a class="btn small" href="' + esc(dirUrl) + '" target="_blank" rel="noopener">Directions</a>' +
+      '<a class="btn small" href="' + esc(mapsUrl) + '" target="_blank" rel="noopener">OpenStreetMap</a>' +
+      '<button type="button" class="btn small" data-action="share">Share</button>' +
+      "</div>" +
+      (p.lat == null ? '<p class="note">This address couldn’t be placed on the map, so it only appears in the list.</p>' : "");
+  }
+
+  function detailBodyHtml(d) {
+    var totalV = d.history.reduce(function (n, h) { return n + h.violations.length; }, 0);
+    var html = '<p class="muted">' + plural(d.history.length, "inspection") + " on record, " +
+      plural(totalV, "violation") + " noted.</p>";
+    html += '<ol class="timeline">';
+    d.history.forEach(function (h) {
+      html += '<li class="insp insp-' + esc(h.result) + '">';
+      html += '<div class="insp-head"><time datetime="' + esc(h.date) + '">' + esc(fmtDate(h.date)) + "</time>" + badge(h.result, h.result_label) + "</div>";
+      html += '<div class="insp-type">' + esc(h.inspection_type) + (h.venue_name ? " · " + esc(h.venue_name) : "") + "</div>";
+      if (h.complaint_substantiated !== null && h.complaint_substantiated !== undefined) {
+        html += '<div class="insp-note">Complaint ' + (h.complaint_substantiated ? "substantiated" : "not substantiated") + "</div>";
+      }
+      if (h.notes) html += '<div class="insp-note">' + esc(h.notes).replace(/\n/g, "<br>") + "</div>";
+      if (h.violations.length) {
+        html += '<ul class="violations">';
+        h.violations.forEach(function (v) {
+          html += "<li>";
+          html += '<div class="v-head"><strong>' + esc(v.item) + "</strong>" + (v.category ? ' <span class="chip">' + esc(v.category) + "</span>" : "") +
+            (v.corrected_on_site ? ' <span class="chip ok">Corrected on site</span>' : "") + "</div>";
+          if (v.observed) html += '<p class="v-observed">' + esc(v.observed) + "</p>";
+          if (v.code_text) html += '<details><summary>Why it matters &amp; what was required</summary><p>' + esc(v.code_text) + "</p></details>";
+          html += "</li>";
+        });
+        html += "</ul>";
+      } else {
+        html += '<p class="muted small">No violations listed.</p>';
+      }
+      html += '<a class="source-link" href="' + esc(h.pdf_url) + '" target="_blank" rel="noopener">Source: report for the week of ' +
+        esc(fmtShort(h.report_week_start)) + (h.pdf_page ? ", page " + esc(h.pdf_page) : "") + "</a>";
+      html += "</li>";
     });
-  });
+    html += "</ol>";
+    return html;
+  }
 
-  document.getElementById("f-daterange").addEventListener("change", function (e) {
-    filters.dateRangeDays = e.target.value === "all" ? null : parseInt(e.target.value, 10);
-    applyFilters();
-  });
+  function closeDetail(opts) {
+    opts = opts || {};
+    state.place = null;
+    $("detail-view").hidden = true;
+    $("detail-view").innerHTML = "";
+    $("list-view").hidden = false;
+    document.title = "ABQ Restaurant Inspections";
+    highlightMarker(null);
+    $("panel").scrollTop = lastListScroll;
+    if (opts.focusId) {
+      var btn = document.querySelector('.result-item[data-id="' + CSS.escape(opts.focusId) + '"]');
+      if (btn) btn.focus({ preventScroll: false });
+    }
+  }
 
-  document.getElementById("f-reports-all").addEventListener("click", function () {
-    setAllReports(true);
-    syncReportFilter();
-  });
+  function share(p) {
+    var url = location.href;
+    if (navigator.share) {
+      navigator.share({ title: p.name + " · ABQ Restaurant Inspections", url: url }).catch(function () {});
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(url).then(function () { toast("Link copied"); }, function () { toast(url); });
+    } else {
+      toast(url);
+    }
+  }
 
-  document.getElementById("f-reports-none").addEventListener("click", function () {
-    setAllReports(false);
-    syncReportFilter();
-  });
+  var toastTimer = null;
+  function toast(msg) {
+    var el = $("toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "toast";
+      el.setAttribute("role", "status");
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2500);
+  }
 
-  document.getElementById("f-category").addEventListener("change", function (e) {
-    filters.category = e.target.value;
-    applyFilters();
-  });
+  // ------------------------------------------------------------------
+  // Controls <-> state
+  // ------------------------------------------------------------------
 
-  var nameInput = document.getElementById("f-name");
-  nameInput.addEventListener("input", function (e) {
-    filters.name = e.target.value.trim().toLowerCase();
-    applyFilters();
-  });
+  function syncControls() {
+    $("q").value = state.q;
+    document.querySelectorAll('#filters input[name="result"]').forEach(function (cb) { cb.checked = state.results.has(cb.value); });
+    document.querySelectorAll('#filters input[name="type"]').forEach(function (cb) { cb.checked = state.types.has(cb.value); });
+    $("days").value = state.days ? String(state.days) : "";
+    if (state.days && $("days").value !== String(state.days)) {
+      var opt = document.createElement("option");
+      opt.value = String(state.days);
+      opt.textContent = "Last " + state.days + " days";
+      $("days").appendChild(opt);
+      $("days").value = String(state.days);
+    }
+    $("category").value = state.category;
+    document.querySelectorAll('#weeks input').forEach(function (cb) { cb.checked = !state.weeks || state.weeks.has(cb.value); });
+    updateWeeksSummary();
+    $("sort").value = state.sort;
+  }
 
-  document.getElementById("f-reset").addEventListener("click", function () {
-    document.querySelectorAll(".f-result, .f-type, .f-report").forEach(function (cb) { cb.checked = true; });
-    document.getElementById("f-daterange").value = "all";
-    document.getElementById("f-category").value = "";
-    nameInput.value = "";
-    filters = {
-      results: new Set(RESULT_ORDER),
-      types: new Set(["routine", "complaint", "other"]),
-      dateRangeDays: null,
-      reports: null,
-      category: "",
-      name: "",
-    };
-    applyFilters();
-  });
+  function updateWeeksSummary() {
+    var total = document.querySelectorAll("#weeks input").length;
+    var on = state.weeks ? state.weeks.size : total;
+    $("weeks-summary").textContent = "(" + on + " of " + total + ")";
+  }
 
-  // Mobile filter drawer toggle
-  var filterToggle = document.getElementById("filter-toggle");
-  var filtersPanel = document.getElementById("filters");
-  filterToggle.addEventListener("click", function () {
-    var open = filtersPanel.classList.toggle("open");
-    filterToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  function onFilterChange() {
+    state.place = null;
+    if (!$("detail-view").hidden) closeDetail();
+    writeHash(false);
+    render();
+    fitToResults();
+  }
+
+  // After a filter/search change, bring the matching restaurants into view
+  // (unless sorting by distance, where the user's surroundings matter more).
+  function fitToResults() {
+    if (state.sort === "near" && userLoc) return;
+    var layers = cluster.getLayers();
+    if (!layers.length) return;
+    map.invalidateSize();
+    var b = L.latLngBounds(layers.map(function (m) { return m.getLatLng(); }));
+    map.fitBounds(b, { padding: [30, 30], maxZoom: 15 });
+  }
+
+  function populateFilters() {
+    var cat = $("category");
+    meta.categories.forEach(function (c) {
+      var o = document.createElement("option");
+      o.value = c;
+      o.textContent = c;
+      cat.appendChild(o);
+    });
+    $("weeks").innerHTML = meta.reports.map(function (r) {
+      return '<label><input type="checkbox" name="week" value="' + esc(r.week_start) + '" checked> ' +
+        esc(fmtRange(r.week_start, r.week_end)) + ' <span class="muted">(' + r.num_inspections + ")</span></label>";
+    }).join("");
+  }
+
+  function wireControls() {
+    var qTimer = null;
+    $("q").addEventListener("input", function (e) {
+      clearTimeout(qTimer);
+      qTimer = setTimeout(function () { state.q = e.target.value.trim(); onFilterChange(); }, 120);
+    });
+    $("q").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        var first = document.querySelector(".result-item");
+        if (first && isMobile()) setMobileView("list");
+        if (first) first.focus();
+      }
+    });
+
+    $("filters").addEventListener("change", function (e) {
+      var t = e.target;
+      if (t.name === "result" || t.name === "type") {
+        var key = t.name === "result" ? "results" : "types";
+        state[key] = new Set(Array.prototype.map.call(
+          document.querySelectorAll('#filters input[name="' + t.name + '"]:checked'), function (c) { return c.value; }));
+      } else if (t.id === "days") {
+        state.days = t.value ? parseInt(t.value, 10) : null;
+      } else if (t.id === "category") {
+        state.category = t.value;
+      } else if (t.name === "week") {
+        var boxes = document.querySelectorAll('#weeks input');
+        var on = Array.prototype.filter.call(boxes, function (c) { return c.checked; }).map(function (c) { return c.value; });
+        state.weeks = on.length === boxes.length ? null : new Set(on);
+        updateWeeksSummary();
+      } else {
+        return;
+      }
+      onFilterChange();
+    });
+
+    $("weeks-all").addEventListener("click", function () { state.weeks = null; syncControls(); onFilterChange(); });
+    $("weeks-none").addEventListener("click", function () { state.weeks = new Set(); syncControls(); onFilterChange(); });
+    $("reset").addEventListener("click", resetFilters);
+
+    $("filters-btn").addEventListener("click", function () {
+      var f = $("filters");
+      f.hidden = !f.hidden;
+      this.setAttribute("aria-expanded", String(!f.hidden));
+    });
+
+    $("sort").addEventListener("change", function (e) {
+      if (e.target.value === "near" && !userLoc) { locate(); return; }
+      state.sort = e.target.value;
+      writeHash(false);
+      render();
+    });
+
+    $("near-btn").addEventListener("click", locate);
+
+    $("more").addEventListener("click", function () {
+      shownLimit += PAGE_SIZE;
+      render({ keepLimit: true });
+    });
+
+    // Delegated clicks: list items, alerts, detail actions
+    document.addEventListener("click", function (e) {
+      var item = e.target.closest(".result-item, .alert-item");
+      if (item) { selectPlace(item.getAttribute("data-id"), { from: "list" }); return; }
+      var act = e.target.closest("[data-action]");
+      if (!act) return;
+      var action = act.getAttribute("data-action");
+      if (action === "back") {
+        var id = state.place;
+        if (history.state && history.state.fromList) history.back();
+        else { closeDetail({ focusId: id }); writeHash(false); }
+      } else if (action === "reset") {
+        resetFilters();
+      } else if (action === "show-recent-bad") {
+        state.results = new Set(["unsatisfactory", "closure"]);
+        state.days = 30;
+        state.weeks = null;
+        state.sort = "severity";
+        syncControls();
+        onFilterChange();
+        $("results").focus();
+      } else if (action === "show-on-map") {
+        if (isMobile()) setMobileView("map");
+        highlightMarker(state.place);
+      } else if (action === "share") {
+        share(placeById[state.place]);
+      }
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && state.place && !e.defaultPrevented) {
+        var id = state.place;
+        closeDetail({ focusId: id });
+        writeHash(false);
+      } else if (e.key === "/" && document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].indexOf(document.activeElement.tagName) === -1) {
+        e.preventDefault();
+        $("q").focus();
+      }
+    });
+
+    // Mobile list/map switch
+    document.querySelectorAll(".mobile-switch button").forEach(function (b) {
+      b.addEventListener("click", function () { setMobileView(b.getAttribute("data-view")); });
+    });
+
+    window.addEventListener("popstate", applyHash);
+    window.addEventListener("hashchange", applyHash);
+  }
+
+  function resetFilters() {
+    state = defaultState();
+    if (userLoc) state.sort = "near";
+    syncControls();
+    onFilterChange();
+  }
+
+  function setMobileView(v) {
+    document.body.classList.toggle("view-map", v === "map");
+    document.body.classList.toggle("view-list", v !== "map");
+    document.querySelectorAll(".mobile-switch button").forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-view") === v));
+    });
+    if (v === "map") setTimeout(function () { map.invalidateSize(); }, 50);
+  }
+
+  function applyHash() {
+    var next = readHash();
+    var placeChanged = next.place !== state.place;
+    state = next;
+    syncControls();
+    render();
+    if (state.place && placeById[state.place]) {
+      if (placeChanged || $("detail-view").hidden) showDetail(state.place, { focus: false });
+    } else if (!$("detail-view").hidden) {
+      closeDetail();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Geolocation
+  // ------------------------------------------------------------------
+
+  function locate() {
+    if (!navigator.geolocation) { toast("Location isn’t available in this browser."); return; }
+    var btn = $("near-btn");
+    btn.disabled = true;
+    btn.classList.add("busy");
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      btn.disabled = false;
+      btn.classList.remove("busy");
+      userLoc = [pos.coords.latitude, pos.coords.longitude];
+      var nearOpt = document.querySelector('#sort option[value="near"]');
+      nearOpt.disabled = false;
+      state.sort = "near";
+      $("sort").value = "near";
+      if (userMarker) map.removeLayer(userMarker);
+      userMarker = L.circleMarker(userLoc, { radius: 8, color: "#fff", weight: 3, fillColor: "#1a73e8", fillOpacity: 1 })
+        .addTo(map).bindTooltip("You are here");
+      var far = distanceKm(userLoc[0], userLoc[1], ABQ_CENTER[0], ABQ_CENTER[1]) > 60;
+      if (far) toast("You seem to be outside Albuquerque; sorting by distance anyway.");
+      else map.setView(userLoc, 15);
+      writeHash(false);
+      render();
+    }, function (err) {
+      btn.disabled = false;
+      btn.classList.remove("busy");
+      toast(err.code === 1 ? "Location permission was denied." : "Couldn’t get your location.");
+      $("sort").value = state.sort;
+    }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+  }
+
+  // ------------------------------------------------------------------
+  // Boot
+  // ------------------------------------------------------------------
+
+  wireControls();
+
+  Promise.all([
+    fetch("data/index.json").then(function (r) { if (!r.ok) throw new Error("index " + r.status); return r.json(); }),
+    fetch("data/latest.json").then(function (r) { if (!r.ok) throw new Error("latest " + r.status); return r.json(); }),
+  ]).then(function (res) {
+    places = res[0].places;
+    meta = res[1];
+    refDate = parseDate(meta.week_end);
+    places.forEach(function (p) {
+      p._search = (p.name + " " + p.address).toLowerCase();
+      placeById[p.id] = p;
+    });
+    populateFilters();
+    buildMarkers();
+    renderSummary();
+    renderAlerts();
+    applyHash();
+    if (!state.place) {
+      var pts = places.filter(function (p) { return p.lat != null; }).map(function (p) { return [p.lat, p.lon]; });
+      map.invalidateSize(); // Leaflet may have measured the container before layout settled
+      if (pts.length) map.fitBounds(pts, { paddingTopLeft: [30, 30], paddingBottomRight: [30, 60], maxZoom: 13 });
+    }
+  }).catch(function (err) {
+    console.error(err);
+    $("summary").innerHTML = '<p class="error">Couldn’t load the inspection data. Please try reloading.</p>';
   });
 })();

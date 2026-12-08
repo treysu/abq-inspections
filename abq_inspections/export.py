@@ -222,7 +222,7 @@ def index_entry(place: dict) -> dict:
                 "result": h["result"],
                 "type": h["inspection_type_bucket"],
                 "week": h["report_week_start"],
-                "categories": sorted({v["category"] for v in h["violations"]}),
+                "categories": sorted({v["category"] for v in h["violations"] if v["category"].strip()}),
                 "num_violations": len(h["violations"]),
             }
             for h in place["history"]
@@ -274,7 +274,7 @@ def write_site_data(
     for p in places:
         write_json(data_dir / "places" / f"{p['id']}.json", p)
 
-    categories = sorted({v["category"] for p in places for h in p["history"] for v in h["violations"]})
+    categories = sorted({v["category"] for p in places for h in p["history"] for v in h["violations"] if v["category"].strip()})
     latest = {
         "week_start": newest["week_start"],
         "week_end": newest["week_end"],

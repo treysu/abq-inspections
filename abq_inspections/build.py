@@ -139,8 +139,12 @@ def unpublished_places(conn) -> list[str]:
     return [f"{name} ({addr})" for name, addr in rows]
 
 
-def copy_static(out_dir: Path) -> None:
-    """site/ -> out_dir, leaving generated data/ alone."""
+def copy_static(out_dir: Path, base_url: str = "") -> None:
+    """site/ -> out_dir, leaving generated data/ alone. In .html files,
+    {{SITE_URL}} becomes the absolute site URL (with trailing slash) for
+    things that need one (og:image, the 404 page's links), or "./" when
+    no base URL is known (local builds)."""
+    site_url = base_url.rstrip("/") + "/" if base_url else "./"
     for src in SITE_SRC.rglob("*"):
         rel = src.relative_to(SITE_SRC)
         if rel.parts and rel.parts[0] == "data":
@@ -148,6 +152,9 @@ def copy_static(out_dir: Path) -> None:
         dst = out_dir / rel
         if src.is_dir():
             dst.mkdir(parents=True, exist_ok=True)
+        elif src.suffix == ".html":
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(src.read_text(encoding="utf-8").replace("{{SITE_URL}}", site_url), encoding="utf-8")
         else:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
@@ -187,7 +194,7 @@ def build(
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
-    copy_static(out_dir)
+    copy_static(out_dir, base_url)
     latest = export.write_site_data(
         conn, out_dir,
         unpublished=unpublished_places(conn),
@@ -229,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         if not (args.out / "data" / "index.json").exists():
             print(f"No existing build in {args.out}; run a full build first.", file=sys.stderr)
             return 1
-        copy_static(args.out)
+        copy_static(args.out, args.base_url)
         print(f"Recopied site/ into {args.out}")
         return 0
 

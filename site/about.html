@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About the data · ABQ Restaurant Inspections</title>
+<meta name="description" content="Where the ABQ Restaurant Inspections data comes from, how it's processed, and its limits.">
+<meta property="og:title" content="About the data · ABQ Restaurant Inspections">
+<meta property="og:image" content="{{SITE_URL}}og-image.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/atom+xml" title="Closures and unsatisfactory inspections" href="feed.xml">
+<link rel="stylesheet" href="style.css">
+<style>
+  body { overflow: auto; }
+  .page { max-width: 46rem; margin: 0 auto; padding: calc(var(--header-h) + 24px) 20px 48px; }
+  .page h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .page h2 { font-size: 1.1rem; margin: 28px 0 6px; }
+  .page p, .page li { line-height: 1.55; }
+  .page table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+  .page th, .page td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+  .page th { font-weight: 650; }
+  .page dt { font-weight: 650; margin-top: 8px; }
+  .page dd { margin: 2px 0 0 0; }
+  .downloads a { font-weight: 600; }
+  .callout { background: var(--panel-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="./"><img src="favicon.svg" alt="" width="26" height="26"> <span class="brand-text">ABQ Restaurant Inspections</span></a>
+  <nav class="topnav"><a href="./">← Back to the map</a></nav>
+</header>
+
+<main class="page">
+  <h1>About this data</h1>
+  <p class="muted" id="updated">&nbsp;</p>
+
+  <p class="callout">
+    This is an <strong>independent project, not affiliated with the City of Albuquerque</strong>.
+    The <a href="https://www.cabq.gov/environmentalhealth/food-safety/food-inspections" target="_blank" rel="noopener">City
+    of Albuquerque Environmental Health Department</a> is the official source of record. If anything here disagrees with
+    the City's own report, the City's report is right.
+  </p>
+
+  <h2>Where it comes from</h2>
+  <p>
+    Each week the City publishes a PDF listing that week's food establishment inspections: the result, the inspection type,
+    and every violation found. The City replaces the file at the same address every week and doesn't keep old copies online,
+    so this site saves each version as it appears. That archive is the only source for everything here, and every inspection
+    links back to the page of the original PDF it came from.
+  </p>
+  <p>
+    The site checks for a new report once a day. Older weeks (from October 2025 on) were recovered from the
+    <a href="https://web.archive.org/" target="_blank" rel="noopener">Internet Archive</a> and from copies still on the City's site.
+    Reports from before October 2025 use a different layout and aren't included yet.
+  </p>
+
+  <h2>What the results mean</h2>
+  <p>Results are shown as the City's report labels them:</p>
+  <dl>
+    <dt><span class="badge approved">Approved</span></dt>
+    <dd>The establishment passed. Minor violations may still be listed.</dd>
+    <dt><span class="badge conditional">Conditional</span></dt>
+    <dd>“Conditional Approved” in the report: approved, with issues found that need correcting.</dd>
+    <dt><span class="badge unsatisfactory">Unsatisfactory</span></dt>
+    <dd>The establishment failed the inspection.</dd>
+    <dt><span class="badge closure">Closed</span></dt>
+    <dd>The establishment was closed as a result of that inspection. A closure can be lifted after a later
+      inspection, which would appear in a later report, so check the date.</dd>
+  </dl>
+  <p>
+    On the map and in the list, each restaurant takes the color of its <em>most recent</em> result in these reports.
+    Its full history, including earlier closures, is in its detail view.
+  </p>
+
+  <h2>Limits to keep in mind</h2>
+  <ul>
+    <li>A status is accurate as of the report it came from. Things may have changed since, so check the date.</li>
+    <li>Only restaurants that appear in a report since October 2025 are included, and there are gaps where no copy of the week's report survived (the largest runs from February to September 2026; the table below lists every week included). A restaurant that isn't listed may still have an inspection history with the City.</li>
+    <li>Addresses are placed on the map with the U.S. Census Bureau's geocoder. A few addresses can't be placed; those
+      restaurants appear in the list but not on the map.</li>
+    <li>Each report is read automatically and checked for consistency (for example, that each inspection in the summary
+      table has a matching detail section). A report that fails those checks is left out rather than published with
+      errors; see the table below.</li>
+  </ul>
+
+  <h2>Get the data</h2>
+  <ul class="downloads">
+    <li><a href="downloads/inspections.csv">inspections.csv</a>: one row per inspection</li>
+    <li><a href="downloads/violations.csv">violations.csv</a>: one row per violation</li>
+    <li><a href="downloads/inspections.sqlite">inspections.sqlite</a>: the full database (SQLite)</li>
+    <li><a href="feed.xml">Atom feed</a> of closures and unsatisfactory inspections, for a feed reader or a feed-to-email service</li>
+  </ul>
+
+  <h2>Reports included</h2>
+  <div id="reports"><p class="muted">Loading…</p></div>
+</main>
+
+<script>
+(function () {
+  var fmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  function d(iso) { return iso ? fmt.format(new Date(iso + "T00:00:00Z")) : ""; }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  fetch("data/latest.json").then(function (r) { return r.json(); }).then(function (m) {
+    document.getElementById("updated").textContent =
+      "Latest report: week of " + d(m.week_start) + ". " + m.num_establishments_total + " restaurants, " +
+      m.num_inspections + " inspections. Data rebuilt " + new Date(m.generated_at).toLocaleString() + ".";
+    var rows = m.reports.map(function (r) {
+      return "<tr><td>" + esc(d(r.week_start)) + " – " + esc(d(r.week_end)) + "</td><td>" + (r.amended_on ? esc(d(r.amended_on)) : "") +
+        "</td><td>" + r.num_inspections + '</td><td><a href="' + esc(r.pdf_path) + '">PDF</a></td></tr>';
+    }).join("");
+    var html = "<table><thead><tr><th>Week</th><th>Amended</th><th>Inspections</th><th>Original</th></tr></thead><tbody>" + rows + "</tbody></table>";
+    if (m.skipped_reports && m.skipped_reports.length) {
+      html += '<p class="muted small">Not included because they failed the consistency checks: ' +
+        m.skipped_reports.map(function (s) { return esc(s.file.split("/").pop()); }).join(", ") + ".</p>";
+    }
+    if (m.unpublished && m.unpublished.length) {
+      html += '<p class="muted small">Not on the map (address couldn’t be placed): ' + m.unpublished.map(esc).join("; ") + ".</p>";
+    }
+    document.getElementById("reports").innerHTML = html;
+  }).catch(function () {
+    document.getElementById("reports").innerHTML = '<p class="error">Couldn’t load the report list.</p>';
+  });
+})();
+</script>
+</body>
+</html>

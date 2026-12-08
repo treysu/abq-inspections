@@ -1,19 +1,17 @@
 name: Update inspection data
 
+# Scheduled: fetch the City's PDF; if it's new, archive it, rebuild, deploy.
+# Push / manual run: run the tests, rebuild from the archive, deploy.
 on:
   schedule:
     # Once daily, off the top of the hour to avoid GitHub's cron traffic
-    # spike. Well within the "fetch at most twice a day" politeness rule
-    # for cabq.gov (handoff section 1) — this workflow only ever calls it
-    # once per run anyway.
+    # spike. Well within the "fetch at most twice a day" politeness rule.
     - cron: "17 13 * * *"
   workflow_dispatch: {}
-  # A push (code/site change) redeploys Pages without fetching from cabq.gov.
-  # The bot's own data commits use GITHUB_TOKEN, which doesn't trigger this.
   push:
     branches: [main]
 
-# Never let two runs fetch/commit at the same time.
+# Never let two runs fetch/commit/deploy at the same time.
 concurrency:
   group: update-inspection-data
   cancel-in-progress: false
@@ -30,94 +28,132 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      # Optional contact (a URL or address) for the fetch User-Agent. Set it
+      # as a repository *variable* if wanted; nothing is hard-coded.
+      ABQ_CONTACT: ${{ vars.ABQ_CONTACT }}
+      SCHEDULED: ${{ github.event_name == 'schedule' }}
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
 
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Run tests
+        if: env.SCHEDULED != 'true'
+        run: python -m pytest -q
+
+      # The bot's own pushes use GITHUB_TOKEN, which doesn't trigger this
+      # workflow, so a push never fetches from cabq.gov.
       - name: Fetch latest report
         id: fetch
         if: github.event_name != 'push'
         run: python -m abq_inspections.fetch
 
-      # Parse -> validate -> geocode -> DB ingest -> site/data export, all
-      # in one step (export.py). continue-on-error so a validation failure
-      # doesn't kill the job before we can open an issue about it — the
-      # step's own outcome is what "did it work" checks below.
-      - name: Parse, validate, geocode, export
-        id: export
-        if: steps.fetch.outputs.changed == 'true'
-        continue-on-error: true
-        run: python -m abq_inspections.export "${{ steps.fetch.outputs.path }}"
+      - name: Decide whether to build
+        id: plan
+        run: |
+          if [ "$SCHEDULED" != "true" ] || [ "${{ steps.fetch.outputs.changed }}" = "true" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "No new report; nothing to rebuild."
+          fi
 
-      - name: Open an issue if validation failed
-        if: steps.fetch.outputs.changed == 'true' && steps.export.outcome == 'failure'
+      - name: Restore parse cache
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/cache@v6
+        with:
+          path: build/parse-cache
+          key: parse-${{ hashFiles('abq_inspections/parse.py', 'abq_inspections/textutils.py') }}-${{ hashFiles('archive/**/*.pdf') }}
+          restore-keys: parse-${{ hashFiles('abq_inspections/parse.py', 'abq_inspections/textutils.py') }}-
+
+      - name: Set up Pages
+        id: pages
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/configure-pages@v6
+
+      # A new PDF that fails validation is left out (never published
+      # half-parsed); the rest of the archive still builds and deploys.
+      - name: Build site from the archive
+        id: build
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          args=(--base-url "${{ steps.pages.outputs.base_url }}")
+          if [ "${{ steps.fetch.outputs.changed }}" = "true" ]; then
+            args+=(--check-pdf "${{ steps.fetch.outputs.path }}")
+          fi
+          python -m abq_inspections.build "${args[@]}"
+
+      - name: Open an issue if the new report failed validation
+        if: steps.fetch.outputs.changed == 'true' && steps.build.outputs.new_pdf_ok == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
           PDF_PATH="${{ steps.fetch.outputs.path }}"
-          REPORT_PATH="${PDF_PATH%.pdf}.parse_report.json"
+          REPORT_PATH="${{ steps.build.outputs.parse_report }}"
           {
-            echo "\`abq_inspections.export\` found validation problems parsing **$PDF_PATH**."
-            echo
-            echo "The map has NOT been updated — it still shows the last good data."
+            echo "\`$PDF_PATH\` was archived, but parsing it found validation problems, so its inspections are **not on the site**."
+            echo "Everything else was rebuilt and deployed as usual. Fix the parser (or the source quirk), then push to rebuild."
             echo
             echo '```json'
-            if [ -f "$REPORT_PATH" ]; then cat "$REPORT_PATH"; else echo "($REPORT_PATH not found)"; fi
+            if [ -f "$REPORT_PATH" ]; then head -c 60000 "$REPORT_PATH"; else echo "($REPORT_PATH not found)"; fi
             echo '```'
           } > issue_body.md
-          gh issue create \
-            --title "Inspection report parse failed: $(basename "$PDF_PATH")" \
+          gh label create parse-failure --color B60205 --description "A report failed validation" --force
+          gh issue create --label parse-failure \
+            --title "Inspection report failed validation: $(basename "$PDF_PATH")" \
             --body-file issue_body.md
 
-      - name: Commit updated data
-        id: commit
-        if: steps.fetch.outputs.changed == 'true' && steps.export.outcome == 'success'
+      # The archived PDF is committed even if it failed validation: the City
+      # overwrites it weekly, so this commit is the only copy that will exist.
+      - name: Commit newly archived report
+        if: steps.fetch.outputs.changed == 'true'
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add archive data site/data
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add archive data/geocode_cache.csv
           if git diff --cached --quiet; then
             echo "Nothing to commit."
-            echo "committed=false" >> "$GITHUB_OUTPUT"
           else
-            git commit -m "Update inspection data: ${{ steps.fetch.outputs.path }}"
+            git commit -m "Archive inspection report: ${{ steps.fetch.outputs.path }}"
             git push
-            echo "committed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # Scheduled runs redeploy only when they produced a new commit (a
-      # validation failure means no commit, so last good data keeps showing).
-      # Pushes and manual runs always deploy the committed site/.
-      - name: Set up Pages
-        if: steps.commit.outputs.committed == 'true' || github.event_name != 'schedule'
-        uses: actions/configure-pages@v6
+      - name: Check for stale data
+        id: stale
+        if: env.SCHEDULED == 'true'
+        continue-on-error: true
+        run: python -m abq_inspections.stale --max-days 14
 
-      # Mirror the repo layout (site/ + archive/) so the popups' relative
-      # ../archive/*.pdf links resolve; the root index just redirects to site/.
-      - name: Assemble Pages content
-        if: steps.commit.outputs.committed == 'true' || github.event_name != 'schedule'
+      - name: Open an issue if data is stale
+        if: steps.stale.outputs.stale == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p _pages/archive
-          cp -r site _pages/site
-          cp archive/*.pdf _pages/archive/
-          cp -r archive/backfill _pages/archive/backfill
-          printf '<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=site/"><link rel="canonical" href="site/"><a href="site/">ABQ Restaurant Inspections</a>' > _pages/index.html
-          touch _pages/.nojekyll
+          set -e
+          gh label create stale-data --color FBCA04 --description "No new report for a while" --force
+          open=$(gh issue list --label stale-data --state open --json number --jq length)
+          if [ "$open" = "0" ]; then
+            gh issue create --label stale-data --title "No new inspection report in over two weeks" \
+              --body "${{ steps.stale.outputs.message }}"
+          else
+            echo "A stale-data issue is already open."
+          fi
 
       - name: Upload Pages artifact
-        if: steps.commit.outputs.committed == 'true' || github.event_name != 'schedule'
+        if: steps.plan.outputs.build == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
-          path: _pages
+          path: dist
 
       - name: Deploy to GitHub Pages
-        if: steps.commit.outputs.committed == 'true' || github.event_name != 'schedule'
+        if: steps.plan.outputs.build == 'true'
         id: deployment
         uses: actions/deploy-pages@v5
