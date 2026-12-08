@@ -245,7 +245,10 @@ details p { font-size: 0.84rem; color: var(--muted); margin: 4px 0 0; }
 .pin.selected { box-shadow: 0 0 0 4px var(--focus), 0 1px 4px rgba(0,0,0,.5); z-index: 10000 !important; }
 .leaflet-marker-icon.pin:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
-.cluster { position: relative; border-radius: 50%; }
+/* No position here: Leaflet absolutely positions every marker icon, and
+   overriding that (e.g. position: relative) puts icons in normal flow,
+   where they stack and drift far from their real locations. */
+.cluster { border-radius: 50%; }
 .cluster-ring {
   position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4);
 }

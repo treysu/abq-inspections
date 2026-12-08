@@ -294,6 +294,14 @@ characters are also gone from three Observed strings in 2025-11-02.
 - **Clusters are neutral, with a ring showing the result mix.** Coloring a
   cluster by its worst member turned nearly every cluster red at city zoom,
   which misrepresents the data.
+- **Never set `position` on a marker icon class.** Leaflet absolutely
+  positions every `.leaflet-marker-icon`; an early `.cluster { position:
+  relative }` put cluster icons into normal flow, where they stacked and
+  were drawn up to ~1700px from their real location, shifting whenever
+  markers were added or removed during a pan. The e2e suite now measures
+  every icon against `latLngToContainerPoint`. Cluster split/merge
+  animation is also off (`animate: false`) so markers never visibly drift
+  after a zoom.
 - **Theme switch** (top bar): cycles System → Light → Dark, saved in
   localStorage (`abq-theme`). `site/theme.js` loads synchronously in
   `<head>` and sets `<html data-theme>` to the *effective* theme before
@@ -308,5 +316,5 @@ characters are also gone from three Observed strings in 2025-11-02.
   the category filter and shown without a category chip. Worth a parser
   look sometime.
 - **Browser-tested** with Playwright (desktop, mobile 390px, dark mode):
-  50 checks covering search, filters, deep links, back/forward, Escape,
-  near me (mocked geolocation), the theme switch, PDF links, About page, and downloads.
+  52 checks covering search, filters, deep links, back/forward, Escape,
+  near me (mocked geolocation), the theme switch, marker placement, PDF links, About page, and downloads.

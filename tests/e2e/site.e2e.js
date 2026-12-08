@@ -54,6 +54,29 @@ function check(name, ok, detail) { results.push({ name, ok: !!ok, detail }); con
     const pins = await page.$$(".leaflet-marker-icon");
     check("map markers / clusters drawn", pins.length > 10, pins.length + " icons");
     check("legend present", await page.isVisible(".legend"));
+
+    // Every marker/cluster icon must be drawn where its coordinates are
+    // (a CSS position override once displaced them by up to ~1700px).
+    const misplaced = () => page.evaluate(() => {
+      const m = window.abqMap, box = m.getContainer().getBoundingClientRect();
+      let n = 0, worst = 0;
+      m.eachLayer((l) => {
+        if (!l._icon || !l.getLatLng) return;
+        const r = l._icon.getBoundingClientRect();
+        if (!r.width) return;
+        const p = m.latLngToContainerPoint(l.getLatLng());
+        worst = Math.max(worst, Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y));
+        n++;
+      });
+      return { n, worst: Math.round(worst) };
+    });
+    let pos = await misplaced();
+    check("markers drawn at their coordinates (overview)", pos.n > 0 && pos.worst <= 3, `${pos.n} icons, worst ${pos.worst}px`);
+    await page.evaluate(() => { abqMap.setZoom(14, { animate: false }); abqMap.panBy([300, 200], { animate: false }); });
+    await page.waitForTimeout(400);
+    pos = await misplaced();
+    check("markers drawn at their coordinates (zoomed + panned)", pos.n > 50 && pos.worst <= 3, `${pos.n} icons, worst ${pos.worst}px`);
+    await page.evaluate(() => abqMap.setZoom(11, { animate: false }));
     await page.screenshot({ path: path.join(out, "1-desktop-home.png") });
 
     // Search

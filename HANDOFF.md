@@ -14,7 +14,7 @@ trust them if they ever disagree.
 | Parser | Done. 17 weekly reports (Oct 2025 to Nov 2026) parse cleanly; 2 backfill reports have source errors in the City's PDF and are skipped and reported. |
 | Geocoding | Done. 476 of 489 establishments mapped; the other 13 are listed but not on the map. |
 | Build | Done. `python -m abq_inspections.build` rebuilds DB + `dist/` from the archive. Output verified equal to the old accumulated DB (apart from 3 strings an older parser left trailing junk in). |
-| Site | Done: search, sortable list, clustered map, detail timelines with source-PDF links, shareable URLs, near me, recent-closures panel, About page, downloads, Atom feed, light/dark theme switch, mobile layout. 50 headless-browser checks pass. |
+| Site | Done: search, sortable list, clustered map, detail timelines with source-PDF links, shareable URLs, near me, recent-closures panel, About page, downloads, Atom feed, light/dark theme switch, mobile layout. 52 headless-browser checks pass. |
 | Automation | Written, **never run on GitHub**. Daily fetch → commit PDF → rebuild → deploy; tests + deploy on push; labeled issues for parse failures and for no new report in 14 days. |
 | Launch | **Not done.** Needs a public GitHub repo and Pages enabled. Steps in `CLAUDE.md` → "Repo destination". |
 | Email digest | Not started. The Atom feed works with a feed-to-email service if wanted later. |
