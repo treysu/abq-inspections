@@ -151,6 +151,9 @@
 
   var cluster = L.markerClusterGroup({
     showCoverageOnHover: false,
+    // No split/merge animation: with it, markers fly in from cluster
+    // centers after each zoom and visibly drift out of step with the map.
+    animate: false,
     maxClusterRadius: 42,
     spiderfyOnMaxZoom: true,
     chunkedLoading: true,
