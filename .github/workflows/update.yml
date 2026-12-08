@@ -1,0 +1,123 @@
+name: Update inspection data
+
+on:
+  schedule:
+    # Once daily, off the top of the hour to avoid GitHub's cron traffic
+    # spike. Well within the "fetch at most twice a day" politeness rule
+    # for cabq.gov (handoff section 1) — this workflow only ever calls it
+    # once per run anyway.
+    - cron: "17 13 * * *"
+  workflow_dispatch: {}
+  # A push (code/site change) redeploys Pages without fetching from cabq.gov.
+  # The bot's own data commits use GITHUB_TOKEN, which doesn't trigger this.
+  push:
+    branches: [main]
+
+# Never let two runs fetch/commit at the same time.
+concurrency:
+  group: update-inspection-data
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pages: write
+  id-token: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch latest report
+        id: fetch
+        if: github.event_name != 'push'
+        run: python -m abq_inspections.fetch
+
+      # Parse -> validate -> geocode -> DB ingest -> site/data export, all
+      # in one step (export.py). continue-on-error so a validation failure
+      # doesn't kill the job before we can open an issue about it — the
+      # step's own outcome is what "did it work" checks below.
+      - name: Parse, validate, geocode, export
+        id: export
+        if: steps.fetch.outputs.changed == 'true'
+        continue-on-error: true
+        run: python -m abq_inspections.export "${{ steps.fetch.outputs.path }}"
+
+      - name: Open an issue if validation failed
+        if: steps.fetch.outputs.changed == 'true' && steps.export.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          PDF_PATH="${{ steps.fetch.outputs.path }}"
+          REPORT_PATH="${PDF_PATH%.pdf}.parse_report.json"
+          {
+            echo "\`abq_inspections.export\` found validation problems parsing **$PDF_PATH**."
+            echo
+            echo "The map has NOT been updated — it still shows the last good data."
+            echo
+            echo '```json'
+            if [ -f "$REPORT_PATH" ]; then cat "$REPORT_PATH"; else echo "($REPORT_PATH not found)"; fi
+            echo '```'
+          } > issue_body.md
+          gh issue create \
+            --title "Inspection report parse failed: $(basename "$PDF_PATH")" \
+            --body-file issue_body.md
+
+      - name: Commit updated data
+        id: commit
+        if: steps.fetch.outputs.changed == 'true' && steps.export.outcome == 'success'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add archive data site/data
+          if git diff --cached --quiet; then
+            echo "Nothing to commit."
+            echo "committed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "Update inspection data: ${{ steps.fetch.outputs.path }}"
+            git push
+            echo "committed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Scheduled runs redeploy only when they produced a new commit (a
+      # validation failure means no commit, so last good data keeps showing).
+      # Pushes and manual runs always deploy the committed site/.
+      - name: Set up Pages
+        if: steps.commit.outputs.committed == 'true' || github.event_name != 'schedule'
+        uses: actions/configure-pages@v6
+
+      # Mirror the repo layout (site/ + archive/) so the popups' relative
+      # ../archive/*.pdf links resolve; the root index just redirects to site/.
+      - name: Assemble Pages content
+        if: steps.commit.outputs.committed == 'true' || github.event_name != 'schedule'
+        run: |
+          mkdir -p _pages/archive
+          cp -r site _pages/site
+          cp archive/*.pdf _pages/archive/
+          cp -r archive/backfill _pages/archive/backfill
+          printf '<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=site/"><link rel="canonical" href="site/"><a href="site/">ABQ Restaurant Inspections</a>' > _pages/index.html
+          touch _pages/.nojekyll
+
+      - name: Upload Pages artifact
+        if: steps.commit.outputs.committed == 'true' || github.event_name != 'schedule'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _pages
+
+      - name: Deploy to GitHub Pages
+        if: steps.commit.outputs.committed == 'true' || github.event_name != 'schedule'
+        id: deployment
+        uses: actions/deploy-pages@v5

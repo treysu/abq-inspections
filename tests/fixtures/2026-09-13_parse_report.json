@@ -1,0 +1,17 @@
+{
+  "header": {
+    "week_start": "2026-09-13",
+    "week_end": "2026-09-19",
+    "amended_on": "2026-09-21"
+  },
+  "num_establishments": 47,
+  "num_permits": 56,
+  "num_inspections": 69,
+  "num_violations": 361,
+  "problems": [],
+  "match_log": [
+    "G & G Concessions Inc (2026-09-17, Pg.15): summary/detail inspection ID disagree (summary 'RT-FOODEST-089001-2025' vs detail 'RT-FOODEST-089001-2026'); keeping summary ID",
+    "Perico's De Albuquerque RT-FOODEST-051827-2025 (2026-09-17): page mismatch (summary Pg.32 vs detail Pg.34)",
+    "Perico's De Albuquerque RT-FOODEST-088986-2026 (2026-09-17): page mismatch (summary Pg.34 vs detail Pg.32)"
+  ]
+}

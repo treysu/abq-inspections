@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>ABQ Restaurant Inspections</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🍔</text></svg>">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
+      integrity="sha384-c6Rcwz4e4CITMbu/NBmnNS8yN2sC3cUElMEMfP3vqqKFp7GOYaaBBCqmaWBjmkjb" crossorigin="anonymous"/>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header id="app-header">
+  <h1>ABQ Restaurant Inspections</h1>
+  <div id="report-meta">Loading…</div>
+  <button id="filter-toggle" aria-expanded="false" aria-controls="filters">Filters</button>
+</header>
+
+<aside id="filters" aria-label="Filters">
+  <div class="filter-group">
+    <h2>Result</h2>
+    <label><input type="checkbox" class="f-result" value="approved" checked> <span class="pip pip-approved"></span> Approved</label>
+    <label><input type="checkbox" class="f-result" value="conditional" checked> <span class="pip pip-conditional"></span> Conditional</label>
+    <label><input type="checkbox" class="f-result" value="unsatisfactory" checked> <span class="pip pip-unsatisfactory"></span> Unsatisfactory</label>
+    <label><input type="checkbox" class="f-result" value="closure" checked> <span class="pip pip-closure"></span> Closed</label>
+  </div>
+
+  <div class="filter-group">
+    <h2>Date range</h2>
+    <select id="f-daterange">
+      <option value="7">Last week</option>
+      <option value="30">Last 30 days</option>
+      <option value="90">Last 90 days</option>
+      <option value="all" selected>All time</option>
+    </select>
+  </div>
+
+  <div class="filter-group">
+    <h2>Reports</h2>
+    <div class="report-bulk">
+      <button type="button" id="f-reports-all">All</button>
+      <button type="button" id="f-reports-none">None</button>
+    </div>
+    <div id="f-reports" class="report-list"></div>
+  </div>
+
+  <div class="filter-group">
+    <h2>Inspection type</h2>
+    <label><input type="checkbox" class="f-type" value="routine" checked> Routine</label>
+    <label><input type="checkbox" class="f-type" value="complaint" checked> Complaint</label>
+    <label><input type="checkbox" class="f-type" value="other" checked> Other</label>
+  </div>
+
+  <div class="filter-group">
+    <h2>Violation category</h2>
+    <select id="f-category">
+      <option value="">Any category</option>
+    </select>
+  </div>
+
+  <div class="filter-group">
+    <h2>Name search</h2>
+    <input type="search" id="f-name" placeholder="e.g. Pizza">
+  </div>
+
+  <div class="filter-group">
+    <button id="f-reset">Reset filters</button>
+  </div>
+
+  <div id="filter-count"></div>
+</aside>
+
+<main>
+  <div id="map"></div>
+</main>
+
+<footer id="disclaimer">
+  Statuses reflect each report's release date and may not be current — a closure is often temporary
+  and a facility's status can change before the next report. The
+  <a href="https://www.cabq.gov/environmentalhealth/food-safety/food-inspections" target="_blank" rel="noopener">City of Albuquerque Environmental Health Department</a>
+  is the official source of record. This is an independent project, not affiliated with the City of Albuquerque.
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
+        integrity="sha384-NElt3Op+9NBMCYaef5HxeJmU4Xeard/Lku8ek6hoPTvYkQPh3zLIrJP7KiRocsxO"
+        crossorigin="anonymous"></script>
+<script src="app.js"></script>
+</body>
+</html>

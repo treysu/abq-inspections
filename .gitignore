@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+export.csv
+report.json
+# Build outputs: everything below is rebuilt from archive/ by
+# `python -m abq_inspections.build` (see NOTES.md, "Rebuild from the archive").
+dist/
+build/
+data/inspections.sqlite
+site/data/
