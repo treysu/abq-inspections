@@ -198,8 +198,7 @@ characters are also gone from three Observed strings in 2025-11-02.
   set may need revisiting once more inspection-type strings show up in
   later weeks.
 
-- *(Superseded Dec 2026: markers now use Leaflet.markercluster, which
-  spiderfies coincident points.)* **Marker fan-out used a fixed small radius (~35m) with no clustering
+- *(Dec 2026: briefly replaced by clustering, then restored as fixed dots; see "Site v2".)* **Marker fan-out used a fixed small radius (~35m) with no clustering
   library**, per no-build-step constraint. Verified against the fixture's
   two coincident-address groups (Isotopes Park's 4 establishments at the
   ballpark, EGOODNESS/FOODWORKS@NETFLIX sharing an address) — fanned points

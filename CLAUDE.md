@@ -2,7 +2,7 @@
 
 Archives the City of Albuquerque's weekly restaurant inspection PDF, parses
 it, geocodes it, and publishes a static site: a searchable list and
-clustered map of every inspected restaurant, per-restaurant inspection
+map (one dot per restaurant) of every inspected restaurant, per-restaurant inspection
 histories, CSV/SQLite downloads, and an Atom feed of closures. The City
 overwrites the PDF at a fixed URL every week and keeps no history, so this
 project's `archive/` is the only copy of past reports.
