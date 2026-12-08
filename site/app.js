@@ -784,6 +784,10 @@
     }
   }).catch(function (err) {
     console.error(err);
-    $("summary").innerHTML = '<p class="error">Couldn’t load the inspection data. Please try reloading.</p>';
+    var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    $("summary").innerHTML = '<p class="error">Couldn’t load the inspection data. Please try reloading.</p>' +
+      (local ? '<p class="small">Previewing locally? This page needs the built site: run ' +
+        '<code>python -m abq_inspections.build</code>, then <code>python -m abq_inspections.serve</code> ' +
+        "and open http://localhost:8000/ (not <code>/site/</code>).</p>" : "");
   });
 })();
