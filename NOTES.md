@@ -291,17 +291,15 @@ characters are also gone from three Observed strings in 2025-11-02.
 - **Everything in the URL hash** (`q`, `r`, `t`, `d`, `w`, `c`, `sort`,
   `place`), so any view can be shared. Opening a place pushes a history
   entry (Back closes it); filter changes replace the entry.
-- **Clusters are neutral, with a ring showing the result mix.** Coloring a
-  cluster by its worst member turned nearly every cluster red at city zoom,
-  which misrepresents the data.
-- **Never set `position` on a marker icon class.** Leaflet absolutely
-  positions every `.leaflet-marker-icon`; an early `.cluster { position:
-  relative }` put cluster icons into normal flow, where they stacked and
-  were drawn up to ~1700px from their real location, shifting whenever
-  markers were added or removed during a pan. The e2e suite now measures
-  every icon against `latLngToContainerPoint`. Cluster split/merge
-  animation is also off (`animate: false`) so markers never visibly drift
-  after a zoom.
+- **No clustering: one fixed dot per restaurant** (canvas `circleMarker`s,
+  worst results drawn on top, radius grows with zoom, shared addresses
+  fanned out ~20m). Leaflet.markercluster was tried and dropped: cluster
+  circles sit at the average position of their members (often empty
+  ground) and regroup on every zoom, which read as markers jumping to odd
+  places. An earlier CSS bug (`position` set on cluster icons, displacing
+  them by up to ~1700px) made it worse. Rule kept from that bug: never set
+  `position` on a Leaflet marker icon class. The e2e suite checks that
+  every dot keeps identical coordinates through zoom, pan and drag.
 - **Theme switch** (top bar): cycles System → Light → Dark, saved in
   localStorage (`abq-theme`). `site/theme.js` loads synchronously in
   `<head>` and sets `<html data-theme>` to the *effective* theme before
@@ -316,5 +314,5 @@ characters are also gone from three Observed strings in 2025-11-02.
   the category filter and shown without a category chip. Worth a parser
   look sometime.
 - **Browser-tested** with Playwright (desktop, mobile 390px, dark mode):
-  52 checks covering search, filters, deep links, back/forward, Escape,
+  51 checks covering search, filters, deep links, back/forward, Escape,
   near me (mocked geolocation), the theme switch, marker placement, PDF links, About page, and downloads.

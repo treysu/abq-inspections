@@ -51,32 +51,28 @@ function check(name, ok, detail) { results.push({ name, ok: !!ok, detail }); con
     check("summary card filled", /Latest report/.test(await page.textContent("#summary")));
     check("alerts card shown", await page.isVisible("#alerts"));
     await page.waitForTimeout(800);
-    const pins = await page.$$(".leaflet-marker-icon");
-    check("map markers / clusters drawn", pins.length > 10, pins.length + " icons");
-    check("legend present", await page.isVisible(".legend"));
-
-    // Every marker/cluster icon must be drawn where its coordinates are
-    // (a CSS position override once displaced them by up to ~1700px).
-    const misplaced = () => page.evaluate(() => {
-      const m = window.abqMap, box = m.getContainer().getBoundingClientRect();
-      let n = 0, worst = 0;
-      m.eachLayer((l) => {
-        if (!l._icon || !l.getLatLng) return;
-        const r = l._icon.getBoundingClientRect();
-        if (!r.width) return;
-        const p = m.latLngToContainerPoint(l.getLatLng());
-        worst = Math.max(worst, Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y));
-        n++;
-      });
-      return { n, worst: Math.round(worst) };
+    // Markers are canvas circle markers: one per mapped restaurant, no clustering.
+    const dots = () => page.evaluate(() => {
+      const out = [];
+      abqMap.eachLayer((l) => { if (l.options && l.options.result && l.getLatLng) out.push(l.getLatLng().lat.toFixed(6) + "," + l.getLatLng().lng.toFixed(6)); });
+      return out.sort();
     });
-    let pos = await misplaced();
-    check("markers drawn at their coordinates (overview)", pos.n > 0 && pos.worst <= 3, `${pos.n} icons, worst ${pos.worst}px`);
-    await page.evaluate(() => { abqMap.setZoom(14, { animate: false }); abqMap.panBy([300, 200], { animate: false }); });
-    await page.waitForTimeout(400);
-    pos = await misplaced();
-    check("markers drawn at their coordinates (zoomed + panned)", pos.n > 50 && pos.worst <= 3, `${pos.n} icons, worst ${pos.worst}px`);
-    await page.evaluate(() => abqMap.setZoom(11, { animate: false }));
+    const mapped = latest.num_establishments_published;
+    let d0 = await dots();
+    check("one dot per mapped restaurant", d0.length === mapped, `${d0.length} dots, ${mapped} mapped`);
+    check("no clustering library loaded", await page.evaluate(() => typeof L.markerClusterGroup === "undefined"));
+
+    // Stability: zooming and panning never moves, merges or drops a dot.
+    await page.evaluate(() => { abqMap.setZoom(15, { animate: false }); abqMap.panBy([300, 200], { animate: false }); });
+    await page.waitForTimeout(300);
+    let d1 = await dots();
+    await page.mouse.move(900, 400); await page.mouse.down();
+    for (let i = 1; i <= 6; i++) await page.mouse.move(900 - i * 50, 400 + i * 30);
+    await page.mouse.up();
+    await page.mouse.wheel(0, 240); await page.waitForTimeout(800);
+    let d2 = await dots();
+    check("dots keep fixed coordinates through zoom/pan/drag", JSON.stringify(d0) === JSON.stringify(d1) && JSON.stringify(d1) === JSON.stringify(d2));
+    await page.evaluate(() => { abqMap.setZoom(11, { animate: false }); });
     await page.screenshot({ path: path.join(out, "1-desktop-home.png") });
 
     // Search
@@ -96,7 +92,7 @@ function check(name, ok, detail) { results.push({ name, ok: !!ok, detail }); con
     const pdfHref = await page.getAttribute(".source-link", "href");
     const pdfResp = await page.request.get(base + pdfHref.split("#")[0]);
     check("source PDF link resolves", pdfResp.status() === 200, pdfHref);
-    check("selected marker highlighted", (await page.$$(".pin.selected")).length === 1);
+    check("selected marker highlighted", (await page.evaluate(() => { let n = 0; abqMap.eachLayer((l) => { if (l.options && l.options.fill === false && l.options.interactive === false && l.getRadius) n++; }); return n; })) === 1);
     await page.screenshot({ path: path.join(out, "3-detail.png") });
 
     // Back button -> list, search preserved
@@ -217,7 +213,7 @@ function check(name, ok, detail) { results.push({ name, ok: !!ok, detail }); con
     await mp.screenshot({ path: path.join(out, "9-mobile-detail-dark.png") });
     await mp.click('[data-action="show-on-map"]');
     await mp.waitForTimeout(900);
-    check("mobile: show on map switches view + highlights", await mp.isVisible("#map") && (await mp.$$(".pin.selected")).length === 1);
+    check("mobile: show on map switches view + highlights", await mp.isVisible("#map") && (await mp.evaluate(() => { let n = 0; abqMap.eachLayer((l) => { if (l.options && l.options.fill === false && l.options.interactive === false && l.getRadius) n++; }); return n; })) === 1);
     await mp.screenshot({ path: path.join(out, "10-mobile-show-on-map.png") });
     check("no JS errors (mobile)", merr.length === 0, merr.join(" | "));
   } finally {

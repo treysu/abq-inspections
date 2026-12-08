@@ -57,7 +57,7 @@ contact for the fetch User-Agent; never hard-code one, the repo is public).
 | Path | What |
 |---|---|
 | `abq_inspections/` | `fetch`, `parse`, `geocode`, `db`, `export` (DB to site data), `feed`, `build`, `serve`, `stale`, `archive` |
-| `site/` | Front-end source: `index.html`, `app.js`, `style.css`, `about.html`, `404.html`, icons. Vanilla JS, Leaflet + markercluster from cdnjs with SRI, no build step. |
+| `site/` | Front-end source: `index.html`, `app.js`, `style.css`, `about.html`, `404.html`, icons. Vanilla JS, Leaflet from cdnjs with SRI, no build step. |
 | `archive/` | Weekly PDFs (`<week>_v<n>.pdf`), `manifest.csv`, `backfill/` (recovered past weeks), `unparsable/` (pre-Oct-2025 format, not used) |
 | `data/` | `geocode_cache.csv` (committed so builds don't re-query the Census API), `geocode_overrides.csv` (manual coordinates) |
 | `.github/workflows/update.yml` | Daily fetch, then archive/commit/build/deploy; tests and deploy on push |

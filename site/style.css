@@ -1,8 +1,4 @@
 :root {
-  --pin-approved: #2e7d32;
-  --pin-conditional: #d69e2e;
-  --pin-unsatisfactory: #dd6b20;
-  --pin-closure: #c53030;
   --approved: #2e7d32;
   --conditional: #b7791f;
   --unsatisfactory: #dd6b20;
@@ -230,43 +226,18 @@ details summary { cursor: pointer; font-size: 0.8rem; color: var(--accent); }
 details p { font-size: 0.84rem; color: var(--muted); margin: 4px 0 0; }
 .source-link { display: inline-block; font-size: 0.8rem; margin-top: 6px; }
 
-/* ---------------- Map markers ---------------- */
-
-.pin {
-  border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.45);
-  display: flex !important; align-items: center; justify-content: center;
-  color: #fff; font: 800 12px/1 system-ui, sans-serif;
-}
-.pin span { transform: translateY(-0.5px); }
-.pin-approved { background: #2e7d32; }
-.pin-conditional { background: #d69e2e; }
-.pin-unsatisfactory { background: #dd6b20; }
-.pin-closure { background: #c53030; font-size: 15px; }
-.pin.selected { box-shadow: 0 0 0 4px var(--focus), 0 1px 4px rgba(0,0,0,.5); z-index: 10000 !important; }
-.leaflet-marker-icon.pin:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-
-/* No position here: Leaflet absolutely positions every marker icon, and
-   overriding that (e.g. position: relative) puts icons in normal flow,
-   where they stack and drift far from their real locations. */
-.cluster { border-radius: 50%; }
-.cluster-ring {
-  position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4);
-}
-.cluster-n {
-  position: absolute; inset: 5px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  background: #fff; color: #1b1d21; font: 700 13px/1 system-ui, sans-serif;
-}
+/* ---------------- Map markers ----------------
+   Markers are canvas circles (see app.js); only the legend is HTML. */
 
 .legend {
   background: var(--card-bg); color: var(--ink); border: 1px solid var(--border); border-radius: 8px;
   padding: 6px 8px; display: flex; gap: 10px; flex-wrap: wrap; font-size: 0.78rem; box-shadow: 0 1px 4px rgba(0,0,0,.2);
 }
 .legend > span { display: inline-flex; align-items: center; gap: 5px; }
-.legend-pin { width: 14px; height: 14px; font-size: 10px; border-width: 1.5px; font-style: normal; }
+.legend-dot { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); display: inline-block; }
 
 .leaflet-container { font: inherit; }
 [data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.6); }
-[data-theme="dark"] .cluster-n { background: #22262d; color: #e7e9ed; }
 [data-theme="dark"] .leaflet-bar a,
 [data-theme="dark"] .leaflet-control-attribution { background: var(--card-bg) !important; color: var(--ink) !important; }
 [data-theme="dark"] .leaflet-control-attribution a { color: var(--accent) !important; }

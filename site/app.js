@@ -149,93 +149,92 @@
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   }).addTo(map);
 
-  var cluster = L.markerClusterGroup({
-    showCoverageOnHover: false,
-    // No split/merge animation: with it, markers fly in from cluster
-    // centers after each zoom and visibly drift out of step with the map.
-    animate: false,
-    maxClusterRadius: 42,
-    spiderfyOnMaxZoom: true,
-    chunkedLoading: true,
-    // Neutral cluster with a ring showing the mix of most-recent results
-    // (coloring a cluster by its worst member would paint most of the city red).
-    iconCreateFunction: function (c) {
-      var counts = { approved: 0, conditional: 0, unsatisfactory: 0, closure: 0 };
-      c.getAllChildMarkers().forEach(function (m) { counts[m.options.result]++; });
-      var n = c.getChildCount();
-      var at = 0, stops = [];
-      RESULTS.forEach(function (r) {
-        if (!counts[r]) return;
-        var end = at + (counts[r] / n) * 100;
-        stops.push("var(--pin-" + r + ") " + at.toFixed(2) + "% " + end.toFixed(2) + "%");
-        at = end;
-      });
-      var size = n < 10 ? 34 : n < 50 ? 40 : 46;
-      var label = n + " restaurants: " + RESULTS.filter(function (r) { return counts[r]; })
-        .map(function (r) { return counts[r] + " " + RESULT_LABEL[r].toLowerCase(); }).join(", ");
-      return L.divIcon({
-        html: '<span class="cluster-ring" style="background:conic-gradient(' + stops.join(",") + ')"></span><span class="cluster-n" title="' + esc(label) + '">' + n + "</span>",
-        className: "cluster",
-        iconSize: [size, size],
-      });
-    },
-  });
-  map.addLayer(cluster);
   window.abqMap = map; // handy in the console and for browser tests
 
-  var GLYPH = { approved: "", conditional: "", unsatisfactory: "!", closure: "×" };
-  function markerIcon(result) {
-    var size = { approved: 14, conditional: 16, unsatisfactory: 20, closure: 22 }[result] || 14;
-    return L.divIcon({
-      className: "pin pin-" + result,
-      html: "<span>" + GLYPH[result] + "</span>",
-      iconSize: [size, size],
-    });
+  // Every restaurant is one fixed dot at its real location (no clustering:
+  // cluster circles sit at the average of their members, often in empty
+  // space, and regroup on every zoom, which reads as markers jumping).
+  // Drawn on a canvas, which handles ~500 dots smoothly.
+  var renderer = L.canvas({ padding: 0.5, tolerance: 4 });
+  var markerLayer = L.layerGroup().addTo(map);
+  var PIN_COLOR = { approved: "#2e7d32", conditional: "#d69e2e", unsatisfactory: "#dd6b20", closure: "#c53030" };
+  var BASE_RADIUS = { approved: 5, conditional: 6, unsatisfactory: 7, closure: 8 };
+
+  function radiusFor(result) {
+    var z = map.getZoom();
+    var bump = z <= 11 ? -1.5 : z <= 13 ? 0 : z <= 15 ? 1.5 : 3;
+    return BASE_RADIUS[result] + bump;
   }
 
   function buildMarkers() {
+    // Restaurants sharing an address (food courts, ballpark stands) get a
+    // small fixed fan-out (~20m) so each stays clickable when zoomed in.
+    var groups = {};
     places.forEach(function (p) {
       if (p.lat == null || p.lon == null) return;
-      var m = L.marker([p.lat, p.lon], {
-        icon: markerIcon(p.latest_result),
-        title: p.name + " — " + RESULT_LABEL[p.latest_result],
-        alt: p.name,
-        keyboard: true,
-        riseOnHover: true,
-        result: p.latest_result,
-        zIndexOffset: SEVERITY[p.latest_result] * 100,
+      var key = p.lat.toFixed(5) + "," + p.lon.toFixed(5);
+      (groups[key] = groups[key] || []).push(p);
+    });
+    Object.keys(groups).forEach(function (key) {
+      var g = groups[key];
+      g.forEach(function (p, i) {
+        var lat = p.lat, lon = p.lon;
+        if (g.length > 1) {
+          var a = (2 * Math.PI * i) / g.length, d = 0.00018;
+          lat += d * Math.cos(a);
+          lon += (d * Math.sin(a)) / Math.cos((p.lat * Math.PI) / 180);
+        }
+        var m = L.circleMarker([lat, lon], {
+          renderer: renderer,
+          radius: radiusFor(p.latest_result),
+          color: "#ffffff",
+          weight: 1.5,
+          fillColor: PIN_COLOR[p.latest_result],
+          fillOpacity: 0.95,
+          result: p.latest_result,
+        });
+        m.bindTooltip(esc(p.name) + " · " + RESULT_LABEL[p.latest_result], { direction: "top", offset: [0, -6] });
+        m.on("click", function () { selectPlace(p.id, { from: "map" }); });
+        markerById[p.id] = m;
       });
-      m.on("click", function () { selectPlace(p.id, { from: "map" }); });
-      markerById[p.id] = m;
     });
   }
+
+  map.on("zoomend", function () {
+    Object.keys(markerById).forEach(function (id) {
+      var m = markerById[id];
+      m.setRadius(radiusFor(m.options.result));
+    });
+    if (selectedRing && selectedMarker) selectedRing.setRadius(selectedMarker.getRadius() + 5);
+  });
 
   var legend = L.control({ position: "bottomleft" });
   legend.onAdd = function () {
     var div = L.DomUtil.create("div", "legend");
     div.innerHTML = RESULTS.map(function (r) {
-      return '<span><i class="pin pin-' + r + ' legend-pin"><span>' + GLYPH[r] + "</span></i>" + RESULT_LABEL[r] + "</span>";
+      return '<span><i class="legend-dot" style="background:' + PIN_COLOR[r] + '"></i>' + RESULT_LABEL[r] + "</span>";
     }).join("");
     div.setAttribute("aria-hidden", "true");
     return div;
   };
   legend.addTo(map);
 
-  function highlightMarker(id) {
-    if (selectedMarker && selectedMarker.getElement()) selectedMarker.getElement().classList.remove("selected");
+  var selectedRing = null;
+  function highlightMarker(id, opts) {
+    opts = opts || {};
+    if (selectedRing) { map.removeLayer(selectedRing); selectedRing = null; }
     selectedMarker = id ? markerById[id] || null : null;
     if (!selectedMarker) return;
-    var m = selectedMarker;
-    var mark = function () { if (m.getElement()) m.getElement().classList.add("selected"); };
-    if (cluster.hasLayer(m)) {
-      cluster.zoomToShowLayer(m, function () {
-        if (map.getZoom() < 15) map.setView(m.getLatLng(), 16);
-        mark();
-      });
-    } else {
-      map.setView(m.getLatLng(), Math.max(map.getZoom(), 16));
-    }
-    mark();
+    selectedRing = L.circleMarker(selectedMarker.getLatLng(), {
+      renderer: renderer,
+      radius: selectedMarker.getRadius() + 5,
+      color: "#1a73e8",
+      weight: 3,
+      fill: false,
+      interactive: false,
+    }).addTo(map);
+    selectedMarker.bringToFront();
+    if (opts.pan !== false) map.setView(selectedMarker.getLatLng(), Math.max(map.getZoom(), 15));
   }
 
   // ------------------------------------------------------------------
@@ -303,11 +302,13 @@
     var list = filtered();
 
     // Map markers
-    var visible = [];
-    list.forEach(function (p) { if (markerById[p.id]) visible.push(markerById[p.id]); });
-    cluster.clearLayers();
-    cluster.addLayers(visible);
-    if (selectedMarker && selectedMarker.getElement()) selectedMarker.getElement().classList.add("selected");
+    // Worst results drawn last, so they sit on top of approved ones.
+    var visible = list.filter(function (p) { return markerById[p.id]; }).sort(function (a, b) {
+      return SEVERITY[a.latest_result] - SEVERITY[b.latest_result];
+    });
+    markerLayer.clearLayers();
+    visible.forEach(function (p) { markerLayer.addLayer(markerById[p.id]); });
+    if (selectedMarker && markerLayer.hasLayer(selectedMarker)) selectedMarker.bringToFront();
 
     // Count + filter badge
     var unmapped = list.filter(function (p) { return !markerById[p.id]; }).length;
@@ -567,7 +568,7 @@
   // (unless sorting by distance, where the user's surroundings matter more).
   function fitToResults() {
     if (state.sort === "near" && userLoc) return;
-    var layers = cluster.getLayers();
+    var layers = markerLayer.getLayers();
     if (!layers.length) return;
     map.invalidateSize();
     var b = L.latLngBounds(layers.map(function (m) { return m.getLatLng(); }));
