@@ -294,6 +294,11 @@ characters are also gone from three Observed strings in 2025-11-02.
 - **Clusters are neutral, with a ring showing the result mix.** Coloring a
   cluster by its worst member turned nearly every cluster red at city zoom,
   which misrepresents the data.
+- **Theme switch** (top bar): cycles System → Light → Dark, saved in
+  localStorage (`abq-theme`). `site/theme.js` loads synchronously in
+  `<head>` and sets `<html data-theme>` to the *effective* theme before
+  first paint; all dark styling keys off `[data-theme="dark"]`, not
+  `prefers-color-scheme`. Without JS the site renders light.
 - **Tiles: standard OpenStreetMap.** CARTO basemaps were tried and now
   return "API KEY REQUIRED" tiles. Dark mode inverts the OSM tile pane
   with a CSS filter instead of loading a second tile set.
@@ -303,5 +308,5 @@ characters are also gone from three Observed strings in 2025-11-02.
   the category filter and shown without a category chip. Worth a parser
   look sometime.
 - **Browser-tested** with Playwright (desktop, mobile 390px, dark mode):
-  41 checks covering search, filters, deep links, back/forward, Escape,
-  near me (mocked geolocation), PDF links, About page, and downloads.
+  50 checks covering search, filters, deep links, back/forward, Escape,
+  near me (mocked geolocation), the theme switch, PDF links, About page, and downloads.

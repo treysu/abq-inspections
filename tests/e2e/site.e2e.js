@@ -135,8 +135,26 @@ function check(name, ok, detail) { results.push({ name, ok: !!ok, detail }); con
     await p2.waitForSelector(".result-item");
     check("unknown place id falls back to list", await p2.isHidden("#detail-view"));
 
+    // Theme toggle: system (light here) -> light -> dark -> system
+    const theme = () => page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+    const pref = () => page.getAttribute(".theme-toggle", "data-pref");
+    check("theme starts as system/light", (await pref()) === "system" && (await theme()) === "light");
+    await page.click(".theme-toggle");
+    check("toggle -> light", (await pref()) === "light" && (await theme()) === "light");
+    await page.click(".theme-toggle");
+    check("toggle -> dark", (await pref()) === "dark" && (await theme()) === "dark");
+    const tileFilter = await page.evaluate(() => getComputedStyle(document.querySelector(".leaflet-tile-pane")).filter);
+    check("dark theme darkens map tiles", /invert/.test(tileFilter), tileFilter);
+    await page.reload();
+    await page.waitForSelector(".result-item");
+    check("theme choice persists across reload", (await theme()) === "dark");
+    await page.screenshot({ path: path.join(out, "5b-dark-toggle.png") });
+
     // About page
     await page.goto(base + "about.html");
+    check("theme choice carries to About page", (await theme()) === "dark");
+    await page.click(".theme-toggle");
+    check("toggle -> back to system", (await pref()) === "system" && (await theme()) === "light");
     await page.waitForSelector("#reports table");
     const rows = await page.$$("#reports tbody tr");
     check("about page lists reports", rows.length === latest.reports.length, rows.length + " rows");
@@ -159,6 +177,11 @@ function check(name, ok, detail) { results.push({ name, ok: !!ok, detail }); con
     check("mobile: list visible, map hidden", await mp.isVisible("#results") && (await mp.evaluate(() => getComputedStyle(document.getElementById("map")).visibility)) === "hidden");
     await mp.evaluate(() => { const p = document.getElementById("panel"); p.scrollTop = p.scrollHeight; });
     check("mobile: unofficial notice visible", await mp.isVisible(".panel-foot"));
+    check("mobile: system dark theme applied", (await mp.evaluate(() => document.documentElement.getAttribute("data-theme"))) === "dark");
+    check("mobile: theme toggle fits in top bar", await mp.evaluate(() => {
+      const r = document.querySelector(".theme-toggle").getBoundingClientRect();
+      return r.right <= window.innerWidth && r.width > 0;
+    }));
     await mp.screenshot({ path: path.join(out, "7-mobile-list-dark.png") });
     await mp.click('.mobile-switch [data-view="map"]');
     await mp.waitForTimeout(700);
