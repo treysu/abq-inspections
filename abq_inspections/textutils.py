@@ -52,12 +52,24 @@ def split_name_address(line: str) -> tuple[str, str]:
     right-most hyphen whose following text starts with a digit, and
     tolerates a missing space before the hyphen (e.g. "Jimmy John's-
     10260 Coors Bypass NW").
+
+    A hyphen inside a trailing unit ("5901 WYOMING BLVD NE, P-12",
+    "4770 MONTGOMERY BLVD NE, B-121") is also followed by a digit, so a
+    hyphen only counts when what follows looks like a street address: a
+    number and then a word ("5901 WYOMING", "10260 Coors"). A bare unit
+    number ("12", "121", "3") never does. Only if no hyphen qualifies does
+    the looser "followed by any digit" rule apply.
     """
     best = None
+    loose = None
     for m in re.finditer(r"-", line):
         after = line[m.end():].lstrip()
-        if re.match(r"^\d", after):
+        if re.match(r"^\d+[A-Z]?\s+[A-Z0-9]", after, re.IGNORECASE):
             best = m
+        elif re.match(r"^\d", after):
+            loose = m
+    if best is None:
+        best = loose
     if best is not None:
         name = line[: best.start()].strip()
         address = line[best.end():].strip()

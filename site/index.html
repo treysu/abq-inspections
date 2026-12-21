@@ -45,31 +45,38 @@
   <aside id="panel" aria-label="Restaurants">
     <section id="list-view">
       <div id="summary" class="card" aria-live="polite">Loading inspection data…</div>
-      <div id="alerts" class="card" hidden></div>
 
       <div class="toolbar">
+        <label class="visually-hidden" for="days">Inspected within</label>
+        <select id="days" class="btn period">
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option>
+          <option value="180">Last 6 months</option>
+          <option value="365">Last year</option>
+          <option value="all">All time</option>
+        </select>
         <button type="button" id="filters-btn" class="btn" aria-expanded="false" aria-controls="filters">
           Filters <span id="filters-badge" class="pill" hidden></span>
         </button>
         <label class="visually-hidden" for="sort">Sort by</label>
         <select id="sort" class="btn">
-          <option value="recent">Most recent</option>
-          <option value="severity">Worst result first</option>
+          <option value="recent">Newest</option>
+          <option value="severity">Worst first</option>
           <option value="name">Name A–Z</option>
           <option value="near" disabled>Nearest</option>
         </select>
-        <button type="button" id="near-btn" class="btn" title="Sort by distance from you">
-          <span aria-hidden="true">◎</span> Near me
+        <button type="button" id="near-btn" class="btn icon" title="Sort by distance from you" aria-label="Near me">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         </button>
       </div>
 
       <form id="filters" class="card filters" hidden onsubmit="return false">
         <fieldset>
           <legend>Result</legend>
-          <label><input type="checkbox" name="result" value="approved" checked> <span class="dot approved"></span> Approved</label>
-          <label><input type="checkbox" name="result" value="conditional" checked> <span class="dot conditional"></span> Conditional</label>
-          <label><input type="checkbox" name="result" value="unsatisfactory" checked> <span class="dot unsatisfactory"></span> Unsatisfactory</label>
-          <label><input type="checkbox" name="result" value="closure" checked> <span class="dot closure"></span> Closed</label>
+          <label><input type="checkbox" name="result" value="approved" checked> <span class="shape" data-result="approved"></span> Approved</label>
+          <label><input type="checkbox" name="result" value="conditional" checked> <span class="shape" data-result="conditional"></span> Conditional</label>
+          <label><input type="checkbox" name="result" value="unsatisfactory" checked> <span class="shape" data-result="unsatisfactory"></span> Unsatisfactory</label>
+          <label><input type="checkbox" name="result" value="closure" checked> <span class="shape" data-result="closure"></span> Closed</label>
         </fieldset>
         <fieldset>
           <legend>Inspection type</legend>
@@ -77,16 +84,6 @@
           <label><input type="checkbox" name="type" value="complaint" checked> Complaint</label>
           <label><input type="checkbox" name="type" value="other" checked> Other</label>
         </fieldset>
-        <div class="field">
-          <label for="days">Inspected within</label>
-          <select id="days">
-            <option value="">All time</option>
-            <option value="7">Last week</option>
-            <option value="30">Last 30 days</option>
-            <option value="90">Last 90 days</option>
-            <option value="365">Last year</option>
-          </select>
-        </div>
         <div class="field">
           <label for="category">Violation category</label>
           <select id="category"><option value="">Any category</option></select>
@@ -99,7 +96,7 @@
           </div>
           <div id="weeks" class="weeks"></div>
         </details>
-        <p class="hint">A restaurant is shown if <em>any</em> of its inspections matches every filter. Its color is its most recent result.</p>
+        <p class="hint">A restaurant is listed if <em>any</em> of its inspections in the selected period matches every filter.</p>
         <button type="button" id="reset" class="btn">Reset filters</button>
       </form>
 

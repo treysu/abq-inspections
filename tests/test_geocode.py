@@ -9,11 +9,11 @@ def _stub_query(monkeypatch, responses: dict[str, dict]):
     how many times each address was actually queried."""
     calls: list[str] = []
 
-    def fake_query_census(address_norm, session, timeout=20):
+    def fake_geocode_one(address_norm, session, timeout=20):
         calls.append(address_norm)
         return responses[address_norm]
 
-    monkeypatch.setattr(geocode_mod, "query_census", fake_query_census)
+    monkeypatch.setattr(geocode_mod, "geocode_one", fake_geocode_one)
     return calls
 
 
@@ -97,3 +97,85 @@ def test_in_bbox_result_not_flagged(tmp_path, monkeypatch):
 
     assert results["2 CENTRAL AVE"].in_bbox is True
     assert problems == []
+
+
+# --- Quadrant-aware selection (geocode_one) --------------------------------
+
+def _census_match(lat, lon, matched):
+    return {"coordinates": {"x": lon, "y": lat}, "matchedAddress": matched}
+
+
+def _stub_sources(monkeypatch, census: dict, osm: dict):
+    """census maps query text -> list of raw Census matches; osm maps the
+    street part -> list of raw Nominatim hits."""
+    monkeypatch.setattr(geocode_mod, "_query_once",
+                        lambda q, benchmark, session, timeout: census.get(q, []))
+
+    class Resp:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): pass
+        def json(self): return self.data
+
+    class Session:
+        def get(self, url, params, headers, timeout):
+            return Resp(osm.get(params["q"].split(",")[0], []))
+
+    monkeypatch.setattr(geocode_mod, "NOMINATIM_DELAY", 0)
+    return Session()
+
+
+def _osm_hit(lat, lon, number, road):
+    return {"lat": str(lat), "lon": str(lon), "address": {"house_number": number, "road": road}}
+
+
+def test_picks_the_census_match_in_the_named_quadrant(monkeypatch):
+    # Census returns the west-side 3015 Central first; Nob Hill is right.
+    s = _stub_sources(monkeypatch, {"3015 CENTRAL AVE NE": [
+        _census_match(35.0905, -106.6800, "3015 CENTRAL AVE, ALBUQUERQUE, NM, 87104"),
+        _census_match(35.0809, -106.6118, "3015 CENTRAL AVE, ALBUQUERQUE, NM, 87106"),
+    ]}, {})
+    r = geocode_mod.geocode_one("3015 CENTRAL AVE NE", s)
+    assert (r.lat, r.lon, r.source) == (35.0809, -106.6118, "census")
+
+
+def test_wrong_quadrant_census_match_falls_back_to_openstreetmap(monkeypatch):
+    s = _stub_sources(
+        monkeypatch,
+        {"4100 CENTRAL AVE SW": [_census_match(35.079, -106.597, "4100 CENTRAL AVE, ALBUQUERQUE, NM, 87108")]},
+        {"4100 CENTRAL AVE SW": [_osm_hit(35.0854, -106.6848, "4100", "Central Avenue Southwest")]},
+    )
+    r = geocode_mod.geocode_one("4100 CENTRAL AVE SW", s)
+    assert (r.lat, r.lon, r.source) == (35.0854, -106.6848, "nominatim")
+    assert r.publishable
+
+
+def test_openstreetmap_street_level_hit_is_rejected(monkeypatch):
+    # No house number in the hit: "somewhere on Pan American Fwy" is no match.
+    s = _stub_sources(monkeypatch, {}, {"5368 PAN AMERICAN FWY NE": [
+        {"lat": "35.175", "lon": "-106.585", "address": {"road": "Pan American Freeway Northeast"}},
+    ]})
+    assert geocode_mod.geocode_one("5368 PAN AMERICAN FWY NE", s).source == "no_match"
+
+
+def test_quadrant_typo_confirmed_by_both_sources_is_kept(monkeypatch):
+    # Wyoming Blvd only exists in the NE; the report's "NW" is a typo.
+    s = _stub_sources(
+        monkeypatch,
+        {"4400 WYOMING BLVD NW": [_census_match(35.1290, -106.5507, "4400 WYOMING BLVD NE, ALBUQUERQUE, NM, 87111")]},
+        {"4400 WYOMING BLVD NW": [_osm_hit(35.1291, -106.5506, "4400", "Wyoming Boulevard Northeast")]},
+    )
+    r = geocode_mod.geocode_one("4400 WYOMING BLVD NW", s)
+    assert r.source == "census" and r.confidence == 0.4
+    assert r.publishable
+
+
+def test_wrong_quadrant_without_confirmation_is_not_published():
+    r = geocode_mod.GeocodeResult("4100 CENTRAL AVE SW", 35.079, -106.597, source="census", confidence=1.0)
+    assert r.in_bbox and not r.publishable
+
+
+def test_quadrant_check_follows_the_dividing_lines():
+    w = geocode_mod.wrong_side
+    assert not w("SW", 35.0953, -106.6742)   # 2500 Central SW, where Central bends north at Old Town
+    assert not w("NW", 35.19, -106.625)      # North Valley NW, east of downtown's longitude
+    assert w("NE", 35.0905, -106.6800)       # west of the river is never NE

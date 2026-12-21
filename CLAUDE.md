@@ -42,8 +42,11 @@ python -m abq_inspections.build --site-only   # just recopy site/ after front-en
 python -m abq_inspections.serve               # preview at http://localhost:8000/
 python -m abq_inspections.serve --lan         # ...reachable from a phone on the LAN
 python -m abq_inspections.stale               # exit 1 if no new report in 14 days
+python -m abq_inspections.geocode --recheck   # re-geocode cached addresses the quadrant rules reject
 
 python -m pytest                              # ~2 min (parses real PDFs)
+# Browser checks (after a build); no package.json, borrow another project's Playwright:
+PLAYWRIGHT_MODULE=C:/workspace/dev/active/meal-planner/node_modules/playwright node tests/e2e/site.e2e.js
 
 # Inspect one PDF's parse (CSV/JSON for manual review):
 python -m abq_inspections.parse archive/2026-09-13_v1.pdf --csv-out /tmp/export.csv --json-out /tmp/report.json

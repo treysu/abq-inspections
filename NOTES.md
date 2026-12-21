@@ -315,3 +315,56 @@ characters are also gone from three Observed strings in 2025-11-02.
 - **Browser-tested** with Playwright (desktop, mobile 390px, dark mode):
   51 checks covering search, filters, deep links, back/forward, Escape,
   near me (mocked geolocation), the theme switch, marker placement, PDF links, About page, and downloads.
+
+## Site v3: data fixes and map encoding (Dec 2026)
+
+- **Name/address split and unit numbers.** `split_name_address` used the
+  right-most hyphen followed by a digit, which is the hyphen *inside* a
+  unit like "P-12" or "B-121": "5 STAR BURGERS NM INC - 5901 WYOMING BLVD
+  NE, P-12" became name "...WYOMING BLVD NE, P", address "12". A hyphen now
+  only counts when a street follows it (number, then a word); the old rule
+  is the fallback. A full rebuild changed exactly the 4 affected
+  establishments and nothing else.
+- **Geocoding: the quadrant check.** The Census geocoder often ignores
+  NE/NW/SE/SW. On Central Ave it returned the west-side match for NE
+  addresses and an SE match for SW ones, some at confidence 1.0, so about
+  22 restaurants were plotted several km away. Every candidate is now
+  checked against the address's quadrant, using Central (N/S) and the
+  railroad (E/W) as rough polylines (Central's bend at Old Town is sampled
+  from OpenStreetMap) with ~1 km tolerance. `geocode_one` order: Census
+  match in the right quadrant; else OpenStreetMap (Nominatim) with the
+  exact house number and the street's first word in its road name; else
+  if both sources agree on a different quadrant, the report's quadrant is
+  the typo ("4400 WYOMING BLVD NW"); else no match. A wrong-side point is
+  never published. `python -m abq_inspections.geocode --recheck` re-geocodes
+  every cached row the current rules reject.
+- **Still unmapped (3):** two Pan American Fwy frontage addresses
+  (OpenStreetMap knows the road, not the numbers) and "100 Coors AVE SW"
+  (ambiguous). Add to `data/geocode_overrides.csv` if a source turns up.
+- **Several permits per place.** Applebee's, supermarkets, etc. hold
+  separate permits (kitchen/bar, deli/bakery) and each is inspected, so
+  one date can appear 2-3 times. Not duplicates. History now carries
+  `permit_number`; the detail view labels permits and explains, and the
+  list counts inspection *dates*.
+- **Default period: last 6 months**, in a select at the front of the
+  toolbar (30 / 90 days, 6 months, 1 year, all time; `d=all` in the hash).
+  Old results say little about a kitchen now; all time stays one click away,
+  and the count line offers "Include N older restaurants".
+- **Closures panel collapsed** into a one-line toggle in the summary card
+  ("Last 30 days: 12 closures, 9 failed inspections") so the controls sit
+  near the top.
+- **Marker encoding.** Shape *and* color by latest result (circle /
+  diamond / triangle / square with a cross), so orange vs red doesn't
+  carry meaning alone; size grows with severity; the same shapes appear in
+  list badges, filters and the legend. A ring in the earlier result's color
+  marks a failed inspection or closure earlier in the period than a better
+  latest result (an earlier "conditional" is too mild to flag). Rings are
+  drawn from zoom 12 up; below that they merge into a tangle.
+- **Muted base map in light mode** (`saturate(0.2)` on the tile pane):
+  OpenStreetMap's red highways, hatched military land and triangle peak
+  symbols competed with the markers.
+- **Phone map fit.** The map is hidden behind the list at load, so fitting
+  happens the first time it's shown, with small padding so the city fits at
+  zoom 11 (fractional zoom also fixed it but drew seams between tiles).
+- Browser checks are now 62 (period default, all-time, collapsed closures,
+  rings, legend, toolbar on one row, phone map zoom).

@@ -48,7 +48,7 @@ def ingest(report: ParsedReport, report_version_id: int, conn) -> list[str]:
     for est in report.establishments.values():
         addr_norm = normalize_address(est.address_raw)
         geo = geo_results.get(addr_norm)
-        publishable = geo is not None and geo.in_bbox
+        publishable = geo is not None and geo.publishable
         est_id_by_key[(est.name, addr_norm)] = db.upsert_establishment(
             conn,
             name=est.name,
@@ -146,6 +146,10 @@ def build_places(conn) -> list[dict]:
             history.append({
                 "date": insp["date"],
                 "inspection_id": insp["inspection_id"],
+                # A place can hold several permits (kitchen and bar, a
+                # supermarket's deli and bakery); each is inspected
+                # separately, so the same date can appear once per permit.
+                "permit_number": insp["permit_number"],
                 "inspection_type": insp["inspection_type"],
                 "inspection_type_bucket": inspection_type_bucket(insp["inspection_type"]),
                 "result": insp["result"],
@@ -216,6 +220,7 @@ def index_entry(place: dict) -> dict:
         "lon": place["lon"],
         "latest_result": place["latest_result"],
         "latest_date": place["latest_date"],
+        "num_permits": len({h["permit_number"] for h in place["history"]}),
         "history": [
             {
                 "date": h["date"],

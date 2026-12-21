@@ -77,16 +77,25 @@
       inspection, which would appear in a later report, so check the date.</dd>
   </dl>
   <p>
-    On the map and in the list, each restaurant takes the color of its <em>most recent</em> result in these reports.
-    Its full history, including earlier closures, is in its detail view.
+    On the map and in the list, each restaurant is shown by its <em>most recent</em> result, with a shape as well as
+    a color: a circle for approved, a diamond for conditional, a triangle for unsatisfactory and a square for closed.
+    A ring around a marker means the restaurant failed an inspection or was closed earlier in the selected period,
+    in the ring's color. Its full history is in its detail view.
+  </p>
+  <p>
+    The list and map start with restaurants inspected in the last six months, since an old result says little
+    about a kitchen today. The period menu above the list goes back to the first report.
   </p>
 
   <h2>Limits to keep in mind</h2>
   <ul>
     <li>A status is accurate as of the report it came from. Things may have changed since, so check the date.</li>
     <li>Only restaurants that appear in a report since October 2025 are included, and there are gaps where no copy of the week's report survived (the largest runs from February to September 2026; the table below lists every week included). A restaurant that isn't listed may still have an inspection history with the City.</li>
-    <li>Addresses are placed on the map with the U.S. Census Bureau's geocoder. A few addresses can't be placed; those
+    <li>Addresses are placed on the map with the U.S. Census Bureau's geocoder, checked against the address's
+      quadrant (NE, NW, SE or SW), with OpenStreetMap as a fallback. A few addresses can't be placed reliably; those
       restaurants appear in the list but not on the map.</li>
+    <li>Some locations hold more than one permit (for example a kitchen and a bar). The City inspects each permit
+      separately, so a restaurant can have two inspections on the same day.</li>
     <li>Each report is read automatically and checked for consistency (for example, that each inspection in the summary
       table has a matching detail section). A report that fails those checks is left out rather than published with
       errors; see the table below.</li>

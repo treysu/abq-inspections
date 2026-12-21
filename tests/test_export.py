@@ -27,7 +27,13 @@ def _fake_geocode_addresses(addresses, cache_path, overrides_path):
             results[norm] = geocode_mod.GeocodeResult(norm, None, None, source="no_match", confidence=None)
             problems.append(f"{norm!r}: Census geocoder found no match")
         else:
-            results[norm] = geocode_mod.GeocodeResult(norm, 35.08, -106.6, source="census", confidence=1.0)
+            # A point inside the address's own quadrant, so the quadrant
+            # check (GeocodeResult.publishable) accepts it.
+            lat, lon = {
+                "NE": (35.11, -106.58), "NW": (35.11, -106.69),
+                "SE": (35.06, -106.58), "SW": (35.06, -106.69),
+            }.get(geocode_mod.quadrant_of(norm), (35.08, -106.6))
+            results[norm] = geocode_mod.GeocodeResult(norm, lat, lon, source="census", confidence=1.0)
     return results, problems
 
 

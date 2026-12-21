@@ -60,6 +60,20 @@ def test_quirk2_name_containing_dash_splits_at_last_dash_before_number():
     assert addr == "10260 Coors Bypass NW BYP NW, B1"
 
 
+def test_split_name_address_ignores_hyphenated_unit_numbers():
+    # The unit's hyphen ("P-12") is also followed by a digit; it must not
+    # win over the real name/address separator.
+    cases = {
+        "5 STAR BURGERS NM INC - 5901 WYOMING BLVD NE, P-12": ("5 STAR BURGERS NM INC", "5901 WYOMING BLVD NE, P-12"),
+        "EDIBLE ARRANGEMENTS - 4770 MONTGOMERY BLVD NE, B-121": ("EDIBLE ARRANGEMENTS", "4770 MONTGOMERY BLVD NE, B-121"),
+        "CHIPOTLE MEXICAN GRILL - 3600 COORS BLVD NW, A-800": ("CHIPOTLE MEXICAN GRILL", "3600 COORS BLVD NW, A-800"),
+        "THAI CUISINE III LLC - 6200 COORS BLVD NW, E-3": ("THAI CUISINE III LLC", "6200 COORS BLVD NW, E-3"),
+        "FROST, A GELATO SHOPPE-PT0160304 - 2201 Q ST NE, 9-A": ("FROST, A GELATO SHOPPE-PT0160304", "2201 Q ST NE, 9-A"),
+    }
+    for line, expected in cases.items():
+        assert split_name_address(line) == expected, line
+
+
 def test_quirk3_messy_addresses_kept_raw_and_normalized():
     raw = "10260 Coors Bypass NW BYP NW, B1"
     assert normalize_address(raw) == "10260 COORS BYPASS NW BYP NW, B1"

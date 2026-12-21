@@ -15,6 +15,11 @@
   };
   var SEVERITY = { approved: 0, conditional: 1, unsatisfactory: 2, closure: 3 };
   var PAGE_SIZE = 150;
+  // Default period: old results describe a kitchen that may have changed
+  // completely, so the list and map start with recent inspections only.
+  // "All time" is one click away in the toolbar.
+  var DEFAULT_DAYS = 180;
+  var PERIOD_LABEL = { 30: "the last 30 days", 90: "the last 90 days", 180: "the last 6 months", 365: "the last year" };
   var ABQ_CENTER = [35.0844, -106.6504];
 
   // ------------------------------------------------------------------
@@ -26,7 +31,7 @@
       q: "",
       results: new Set(RESULTS),
       types: new Set(TYPES),
-      days: null,
+      days: DEFAULT_DAYS, // null = all time
       weeks: null, // null = every report
       category: "",
       sort: "recent",
@@ -68,8 +73,56 @@
 
   function daysBetween(a, b) { return Math.round((a - b) / 86400000); }
 
+  // ------------------------------------------------------------------
+  // Result shapes. Every result has its own shape as well as its own color
+  // (the orange and red are hard to tell apart for many people), and the
+  // same shapes appear on the map, in the legend, and in the list badges.
+  //   approved = circle, conditional = diamond,
+  //   unsatisfactory = triangle, closed = square with a cross
+  // ------------------------------------------------------------------
+
+  var PIN_COLOR = { approved: "#1e8e3e", conditional: "#f2b01e", unsatisfactory: "#f07c3c", closure: "#d93025" };
+
+  // Draws the outline of `result`'s shape centred on (x, y) with "radius" r
+  // into anything with the canvas path API.
+  function traceShape(ctx, result, x, y, r) {
+    if (result === "conditional") {
+      var d = r * 1.25;
+      ctx.moveTo(x, y - d); ctx.lineTo(x + d, y); ctx.lineTo(x, y + d); ctx.lineTo(x - d, y); ctx.closePath();
+    } else if (result === "unsatisfactory") {
+      var t = r * 1.35;
+      ctx.moveTo(x, y - t); ctx.lineTo(x + t * 0.95, y + t * 0.62); ctx.lineTo(x - t * 0.95, y + t * 0.62); ctx.closePath();
+    } else if (result === "closure") {
+      var q = r * 0.95;
+      ctx.rect(x - q, y - q, 2 * q, 2 * q);
+    } else {
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    }
+  }
+
+  // The same shapes as inline SVG, for badges, the legend and filters.
+  function shapeSvg(result, size) {
+    size = size || 12;
+    var c = size / 2, r = size * 0.36, path;
+    if (result === "conditional") {
+      var d = r * 1.25;
+      path = '<path d="M' + c + " " + (c - d) + "L" + (c + d) + " " + c + "L" + c + " " + (c + d) + "L" + (c - d) + " " + c + 'Z"/>';
+    } else if (result === "unsatisfactory") {
+      var t = r * 1.35;
+      path = '<path d="M' + c + " " + (c - t) + "L" + (c + t * 0.95) + " " + (c + t * 0.62) + "L" + (c - t * 0.95) + " " + (c + t * 0.62) + 'Z"/>';
+    } else if (result === "closure") {
+      var q = r * 0.95;
+      path = '<rect x="' + (c - q) + '" y="' + (c - q) + '" width="' + 2 * q + '" height="' + 2 * q + '"/>' +
+        '<path d="M' + (c - q * 0.5) + " " + (c - q * 0.5) + "L" + (c + q * 0.5) + " " + (c + q * 0.5) + "M" + (c + q * 0.5) + " " + (c - q * 0.5) + "L" + (c - q * 0.5) + " " + (c + q * 0.5) +
+        '" stroke="#fff" stroke-width="' + Math.max(1.2, size / 9) + '" stroke-linecap="round"/>';
+    } else {
+      path = '<circle cx="' + c + '" cy="' + c + '" r="' + r + '"/>';
+    }
+    return '<svg class="shape-icon" viewBox="0 0 ' + size + " " + size + '" width="' + size + '" height="' + size + '" aria-hidden="true" focusable="false" fill="' + PIN_COLOR[result] + '">' + path + "</svg>";
+  }
+
   function badge(result, text) {
-    return '<span class="badge ' + esc(result) + '">' + esc(text || RESULT_LABEL[result] || result) + "</span>";
+    return '<span class="badge ' + esc(result) + '">' + shapeSvg(result, 11) + esc(text || RESULT_LABEL[result] || result) + "</span>";
   }
 
   function plural(n, word, pl) { return n + " " + (n === 1 ? word : (pl || word + "s")); }
@@ -104,7 +157,8 @@
     if (p.get("q")) s.q = p.get("q");
     if (p.has("r")) s.results = setFromList(p.get("r"), RESULTS);
     if (p.has("t")) s.types = setFromList(p.get("t"), TYPES);
-    if (p.get("d") && /^\d+$/.test(p.get("d"))) s.days = parseInt(p.get("d"), 10);
+    if (p.get("d") === "all") s.days = null;
+    else if (p.get("d") && /^\d+$/.test(p.get("d"))) s.days = parseInt(p.get("d"), 10);
     if (p.has("w")) s.weeks = new Set(p.get("w").split(",").filter(Boolean));
     if (p.get("c")) s.category = p.get("c");
     if (p.get("sort") && ["recent", "severity", "name", "near"].indexOf(p.get("sort")) !== -1) s.sort = p.get("sort");
@@ -118,7 +172,7 @@
     if (s.q) p.set("q", s.q);
     if (s.results.size !== RESULTS.length) p.set("r", Array.from(s.results).join(","));
     if (s.types.size !== TYPES.length) p.set("t", Array.from(s.types).join(","));
-    if (s.days) p.set("d", String(s.days));
+    if (s.days !== DEFAULT_DAYS) p.set("d", s.days ? String(s.days) : "all");
     if (s.weeks) p.set("w", Array.from(s.weeks).join(","));
     if (s.category) p.set("c", s.category);
     if (s.sort !== "recent") p.set("sort", s.sort);
@@ -157,13 +211,56 @@
   // Drawn on a canvas, which handles ~500 dots smoothly.
   var renderer = L.canvas({ padding: 0.5, tolerance: 4 });
   var markerLayer = L.layerGroup().addTo(map);
-  var PIN_COLOR = { approved: "#2e7d32", conditional: "#d69e2e", unsatisfactory: "#dd6b20", closure: "#c53030" };
-  var BASE_RADIUS = { approved: 5, conditional: 6, unsatisfactory: 7, closure: 8 };
+  // Size follows severity, so closures stand out first; shape and color
+  // say which result it is.
+  var BASE_RADIUS = { approved: 4.5, conditional: 5, unsatisfactory: 6, closure: 6.5 };
+  // Rings are left off at overview zooms, where they merge into a tangle.
+  var RING_MIN_ZOOM = 12;
 
   function radiusFor(result) {
     var z = map.getZoom();
-    var bump = z <= 11 ? -1.5 : z <= 13 ? 0 : z <= 15 ? 1.5 : 3;
+    var bump = z <= 11 ? -1 : z <= 13 ? 0 : z <= 15 ? 1.5 : 3;
     return BASE_RADIUS[result] + bump;
+  }
+
+  // A canvas marker drawn as its result's shape. options.ring, when set,
+  // is an earlier, worse result in the selected period: drawn as a ring in
+  // that result's color around the shape ("approved now, closed earlier").
+  var ResultMarker = L.CircleMarker.extend({
+    _updatePath: function () {
+      var rnd = this._renderer;
+      if (!rnd._drawing || this._empty()) return;
+      var ctx = rnd._ctx, pt = this._point, r = this._radius, o = this.options;
+      if (o.ring && this._map && this._map.getZoom() >= RING_MIN_ZOOM) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, r + 4.5, 0, Math.PI * 2);
+        ctx.lineWidth = 5; ctx.strokeStyle = "#ffffff"; ctx.stroke();
+        ctx.lineWidth = 2.5; ctx.strokeStyle = PIN_COLOR[o.ring]; ctx.stroke();
+      }
+      ctx.beginPath();
+      traceShape(ctx, o.result, pt.x, pt.y, r);
+      ctx.fillStyle = PIN_COLOR[o.result];
+      ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = "#ffffff"; ctx.lineJoin = "round"; ctx.stroke();
+      if (o.result === "closure" && r >= 4.5) {
+        var q = r * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(pt.x - q, pt.y - q); ctx.lineTo(pt.x + q, pt.y + q);
+        ctx.moveTo(pt.x + q, pt.y - q); ctx.lineTo(pt.x - q, pt.y + q);
+        ctx.lineWidth = 1.6; ctx.lineCap = "round"; ctx.stroke(); ctx.lineCap = "butt";
+      }
+    },
+    // Hit area: the ring when there is one, else the shape plus a margin.
+    _containsPoint: function (p) {
+      var extra = this.options.ring ? 7 : 3;
+      return p.distanceTo(this._point) <= this._radius + extra + this._clickTolerance();
+    },
+  });
+
+  function tooltipFor(p) {
+    var t = "<strong>" + esc(p.name) + "</strong><br>" + RESULT_LABEL[p.latest_result] + " " + esc(fmtShort(p.latest_date));
+    if (p._ring) t += '<br><span class="tt-earlier">Earlier: ' + RESULT_LABEL[p._ring.result].toLowerCase() + " " + esc(fmtShort(p._ring.date)) + "</span>";
+    return t;
   }
 
   function buildMarkers() {
@@ -184,16 +281,13 @@
           lat += d * Math.cos(a);
           lon += (d * Math.sin(a)) / Math.cos((p.lat * Math.PI) / 180);
         }
-        var m = L.circleMarker([lat, lon], {
+        var m = new ResultMarker([lat, lon], {
           renderer: renderer,
           radius: radiusFor(p.latest_result),
-          color: "#ffffff",
-          weight: 1.5,
-          fillColor: PIN_COLOR[p.latest_result],
-          fillOpacity: 0.95,
           result: p.latest_result,
+          ring: null,
         });
-        m.bindTooltip(esc(p.name) + " · " + RESULT_LABEL[p.latest_result], { direction: "top", offset: [0, -6] });
+        m.bindTooltip(function () { return tooltipFor(p); }, { direction: "top", offset: [0, -8] });
         m.on("click", function () { selectPlace(p.id, { from: "map" }); });
         markerById[p.id] = m;
       });
@@ -205,19 +299,28 @@
       var m = markerById[id];
       m.setRadius(radiusFor(m.options.result));
     });
-    if (selectedRing && selectedMarker) selectedRing.setRadius(selectedMarker.getRadius() + 5);
+    if (selectedRing && selectedMarker) selectedRing.setRadius(selectedMarker.getRadius() + 9);
+    syncLegend();
   });
 
   var legend = L.control({ position: "bottomleft" });
   legend.onAdd = function () {
     var div = L.DomUtil.create("div", "legend");
-    div.innerHTML = RESULTS.map(function (r) {
-      return '<span><i class="legend-dot" style="background:' + PIN_COLOR[r] + '"></i>' + RESULT_LABEL[r] + "</span>";
-    }).join("");
+    div.innerHTML = '<div class="legend-row">' + RESULTS.map(function (r) {
+      return "<span>" + shapeSvg(r, 14) + RESULT_LABEL[r] + "</span>";
+    }).join("") + "</div>" +
+      '<div class="legend-row legend-note"><span><svg class="shape-icon" viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">' +
+      '<circle cx="9" cy="9" r="7" fill="none" stroke="' + PIN_COLOR.closure + '" stroke-width="2"/><circle cx="9" cy="9" r="3.6" fill="' + PIN_COLOR.approved + '"/></svg>' +
+      "Ring: failed or closed earlier in the period</span></div>";
     div.setAttribute("aria-hidden", "true");
     return div;
   };
   legend.addTo(map);
+  function syncLegend() {
+    var note = legend.getContainer().querySelector(".legend-note");
+    if (note) note.hidden = map.getZoom() < RING_MIN_ZOOM;
+  }
+  syncLegend();
 
   var selectedRing = null;
   function highlightMarker(id, opts) {
@@ -227,7 +330,7 @@
     if (!selectedMarker) return;
     selectedRing = L.circleMarker(selectedMarker.getLatLng(), {
       renderer: renderer,
-      radius: selectedMarker.getRadius() + 5,
+      radius: selectedMarker.getRadius() + 9,
       color: "#1a73e8",
       weight: 3,
       fill: false,
@@ -241,12 +344,16 @@
   // Filtering & sorting
   // ------------------------------------------------------------------
 
+  function inPeriod(h) {
+    return !state.days || !refDate || daysBetween(refDate, parseDate(h.date)) <= state.days;
+  }
+
   function inspectionMatches(h) {
+    if (!inPeriod(h)) return false;
     if (!state.results.has(h.result)) return false;
     if (!state.types.has(h.type)) return false;
     if (state.weeks && !state.weeks.has(h.week)) return false;
     if (state.category && h.categories.indexOf(state.category) === -1) return false;
-    if (state.days && refDate && daysBetween(refDate, parseDate(h.date)) > state.days) return false;
     return true;
   }
 
@@ -257,7 +364,29 @@
   }
 
   function worstRecent(p) {
-    return p.history.reduce(function (acc, h) { return Math.max(acc, SEVERITY[h.result]); }, 0);
+    return p.history.reduce(function (acc, h) { return inPeriod(h) ? Math.max(acc, SEVERITY[h.result]) : acc; }, 0);
+  }
+
+  // The worst failed inspection or closure in the period that is worse than
+  // the latest result (and older than it), or null. Drives the map ring and
+  // the list note. An earlier "conditional" isn't flagged: it is too mild
+  // to be worth the visual noise.
+  function earlierWorse(p) {
+    var cur = SEVERITY[p.latest_result], best = null;
+    for (var i = 1; i < p.history.length; i++) {
+      var h = p.history[i];
+      if (!inPeriod(h) || h.date === p.latest_date) continue;
+      if (SEVERITY[h.result] >= SEVERITY.unsatisfactory && SEVERITY[h.result] > cur && (!best || SEVERITY[h.result] > SEVERITY[best.result])) best = h;
+    }
+    return best;
+  }
+
+  // Inspection dates rather than rows: a place with two permits (kitchen
+  // and bar) gets two inspections on the same day, which is one visit.
+  function visitCount(p) {
+    var seen = {};
+    p.history.forEach(function (h) { if (inPeriod(h)) seen[h.date] = 1; });
+    return Object.keys(seen).length;
   }
 
   function filtered() {
@@ -287,7 +416,6 @@
     var n = 0;
     if (state.results.size !== RESULTS.length) n++;
     if (state.types.size !== TYPES.length) n++;
-    if (state.days) n++;
     if (state.weeks) n++;
     if (state.category) n++;
     return n;
@@ -300,11 +428,19 @@
   function render(opts) {
     opts = opts || {};
     var list = filtered();
+    list.forEach(function (p) {
+      p._ring = earlierWorse(p);
+      var m = markerById[p.id];
+      if (m && m.options.ring !== (p._ring && p._ring.result)) {
+        m.options.ring = p._ring ? p._ring.result : null;
+        if (m._map) m.redraw();
+      }
+    });
 
     // Map markers
     // Worst results drawn last, so they sit on top of approved ones.
     var visible = list.filter(function (p) { return markerById[p.id]; }).sort(function (a, b) {
-      return SEVERITY[a.latest_result] - SEVERITY[b.latest_result];
+      return (SEVERITY[a.latest_result] - SEVERITY[b.latest_result]) || ((a._ring ? 1 : 0) - (b._ring ? 1 : 0));
     });
     markerLayer.clearLayers();
     visible.forEach(function (p) { markerLayer.addLayer(markerById[p.id]); });
@@ -312,9 +448,14 @@
 
     // Count + filter badge
     var unmapped = list.filter(function (p) { return !markerById[p.id]; }).length;
-    var countText = "Showing " + plural(list.length, "restaurant") + " of " + places.length;
-    if (unmapped) countText += " (" + unmapped + " not on the map)";
-    $("count").textContent = countText;
+    var countHtml = "Showing " + plural(list.length, "restaurant");
+    if (state.days) countHtml += " inspected in " + esc(PERIOD_LABEL[state.days] || "the last " + state.days + " days");
+    if (unmapped) countHtml += " (" + unmapped + " not on the map)";
+    if (state.days) {
+      var older = places.filter(function (p) { return !p.history.some(inPeriod); }).length;
+      if (older) countHtml += '. <button type="button" class="linklike" data-action="all-time">Include ' + plural(older, "older restaurant") + "</button>";
+    }
+    $("count").innerHTML = countHtml;
     var n = activeFilterCount();
     $("filters-badge").hidden = n === 0;
     $("filters-badge").textContent = n;
@@ -334,7 +475,9 @@
   function listItemHtml(p) {
     var last = p.history[0];
     var extra = [];
-    if (p.history.length > 1) extra.push(plural(p.history.length, "inspection"));
+    if (p._ring) extra.push("Earlier: " + RESULT_LABEL[p._ring.result].toLowerCase() + " " + fmtShort(p._ring.date));
+    var visits = visitCount(p);
+    if (visits > 1) extra.push(plural(visits, "inspection"));
     if (last.num_violations) extra.push(plural(last.num_violations, "violation") + " last time");
     if (p.lat == null) extra.push("not on map");
     var dist = state.sort === "near" && p._dist != null && isFinite(p._dist) ? '<span class="dist">' + fmtDistance(p._dist) + "</span>" : "";
@@ -346,47 +489,52 @@
       "</button></li>";
   }
 
+  // The latest report's numbers, plus a collapsed list of recent closures
+  // and failed inspections (opened with the toggle, so it never pushes the
+  // controls and results down unless asked for).
+  var alertsOpen = false;
+  var recentBad = [];
+
   function renderSummary() {
     var lw = meta.latest_week;
     var c = lw.by_result;
     var parts = [];
     RESULTS.forEach(function (r) {
-      if (c[r]) parts.push('<span class="stat">' + badge(r, c[r] + " " + RESULT_LABEL[r].toLowerCase()) + "</span>");
+      if (c[r]) parts.push(badge(r, c[r] + " " + RESULT_LABEL[r].toLowerCase()));
     });
-    $("summary").innerHTML =
-      '<div class="summary-head"><span>Latest report</span><strong>' + esc(fmtRange(meta.week_start, meta.week_end)) + "</strong>" +
-      (meta.amended_on ? '<span class="muted">amended ' + esc(fmtDate(meta.amended_on)) + "</span>" : "") + "</div>" +
-      '<div class="stats">' + plural(lw.inspections, "inspection") + ": " + parts.join(" ") + "</div>" +
-      '<div class="muted small">' + plural(meta.num_establishments_total, "restaurant") + " and " +
-      plural(meta.num_inspections, "inspection") + " across " + plural(meta.reports.length, "weekly report") +
-      ' since ' + esc(fmtDate(meta.reports[meta.reports.length - 1].week_start)) + "</div>";
-  }
-
-  function renderAlerts() {
-    if (!refDate) return;
-    var recent = [];
+    recentBad = [];
     places.forEach(function (p) {
       for (var i = 0; i < p.history.length; i++) {
         var h = p.history[i];
         if ((h.result === "closure" || h.result === "unsatisfactory") && daysBetween(refDate, parseDate(h.date)) <= 30) {
-          recent.push({ p: p, h: h });
+          recentBad.push({ p: p, h: h });
           break;
         }
       }
     });
-    if (!recent.length) { $("alerts").hidden = true; return; }
-    recent.sort(function (a, b) {
+    recentBad.sort(function (a, b) {
       return (SEVERITY[b.h.result] - SEVERITY[a.h.result]) || b.h.date.localeCompare(a.h.date);
     });
-    var shown = recent.slice(0, 6);
-    $("alerts").innerHTML =
-      '<div class="alerts-head"><h2>Closures &amp; failed inspections, last 30 days</h2>' +
-      '<button type="button" class="linklike" data-action="show-recent-bad">See all ' + recent.length + "</button></div>" +
-      '<ul class="alert-list">' + shown.map(function (x) {
-        return '<li><button type="button" class="alert-item" data-id="' + esc(x.p.id) + '">' +
-          badge(x.h.result) + ' <span class="ai-name">' + esc(x.p.name) + '</span><span class="ai-date">' + esc(fmtShort(x.h.date)) + "</span></button></li>";
-      }).join("") + "</ul>";
-    $("alerts").hidden = false;
+    var closures = recentBad.filter(function (x) { return x.h.result === "closure"; }).length;
+
+    var html =
+      '<div class="summary-head"><span class="muted">Latest report</span> <strong>' + esc(fmtRange(meta.week_start, meta.week_end)) + "</strong>" +
+      (meta.amended_on ? ' <span class="muted small">(amended ' + esc(fmtShort(meta.amended_on)) + ")</span>" : "") + "</div>" +
+      '<div class="stats">' + parts.join(" ") + "</div>";
+    if (recentBad.length) {
+      html += '<button type="button" id="alerts-toggle" class="alerts-toggle" aria-expanded="' + alertsOpen + '" aria-controls="alerts">' +
+        '<span class="chev" aria-hidden="true"></span>' +
+        "Last 30 days: " + plural(closures, "closure") + ", " + plural(recentBad.length - closures, "failed inspection") +
+        "</button>" +
+        '<div id="alerts"' + (alertsOpen ? "" : " hidden") + ">" +
+        '<ul class="alert-list">' + recentBad.map(function (x) {
+          return '<li><button type="button" class="alert-item" data-id="' + esc(x.p.id) + '">' +
+            badge(x.h.result) + ' <span class="ai-name">' + esc(x.p.name) + '</span><span class="ai-date">' + esc(fmtShort(x.h.date)) + "</span></button></li>";
+        }).join("") + "</ul>" +
+        '<button type="button" class="linklike small" data-action="show-recent-bad">Show these on the map</button>' +
+        "</div>";
+    }
+    $("summary").innerHTML = html;
   }
 
   // ------------------------------------------------------------------
@@ -454,13 +602,19 @@
 
   function detailBodyHtml(d) {
     var totalV = d.history.reduce(function (n, h) { return n + h.violations.length; }, 0);
+    var permits = [];
+    d.history.forEach(function (h) { if (h.permit_number && permits.indexOf(h.permit_number) === -1) permits.push(h.permit_number); });
     var html = '<p class="muted">' + plural(d.history.length, "inspection") + " on record, " +
       plural(totalV, "violation") + " noted.</p>";
+    if (permits.length > 1) {
+      html += '<p class="note">This location holds ' + permits.length + " permits (for example a kitchen and a bar), and the City inspects each one separately, so some dates appear more than once.</p>";
+    }
     html += '<ol class="timeline">';
     d.history.forEach(function (h) {
       html += '<li class="insp insp-' + esc(h.result) + '">';
       html += '<div class="insp-head"><time datetime="' + esc(h.date) + '">' + esc(fmtDate(h.date)) + "</time>" + badge(h.result, h.result_label) + "</div>";
-      html += '<div class="insp-type">' + esc(h.inspection_type) + (h.venue_name ? " · " + esc(h.venue_name) : "") + "</div>";
+      html += '<div class="insp-type">' + esc(h.inspection_type) + (h.venue_name ? " · " + esc(h.venue_name) : "") +
+        (permits.length > 1 ? " · permit " + esc(h.permit_number) : "") + "</div>";
       if (h.complaint_substantiated !== null && h.complaint_substantiated !== undefined) {
         html += '<div class="insp-note">Complaint ' + (h.complaint_substantiated ? "substantiated" : "not substantiated") + "</div>";
       }
@@ -536,7 +690,7 @@
     $("q").value = state.q;
     document.querySelectorAll('#filters input[name="result"]').forEach(function (cb) { cb.checked = state.results.has(cb.value); });
     document.querySelectorAll('#filters input[name="type"]').forEach(function (cb) { cb.checked = state.types.has(cb.value); });
-    $("days").value = state.days ? String(state.days) : "";
+    $("days").value = state.days ? String(state.days) : "all";
     if (state.days && $("days").value !== String(state.days)) {
       var opt = document.createElement("option");
       opt.value = String(state.days);
@@ -566,13 +720,22 @@
 
   // After a filter/search change, bring the matching restaurants into view
   // (unless sorting by distance, where the user's surroundings matter more).
+  var needsFit = false;
   function fitToResults() {
     if (state.sort === "near" && userLoc) return;
     var layers = markerLayer.getLayers();
     if (!layers.length) return;
+    // On a phone the map is hidden behind the list, so it has no size to
+    // fit to; fit when it is next shown instead.
+    if (!map.getContainer().offsetWidth || getComputedStyle(map.getContainer()).visibility === "hidden") { needsFit = true; return; }
+    needsFit = false;
     map.invalidateSize();
     var b = L.latLngBounds(layers.map(function (m) { return m.getLatLng(); }));
-    map.fitBounds(b, { padding: [30, 30], maxZoom: 15 });
+    // Small padding on a phone: at 30px the city doesn't fit at zoom 11 and
+    // Leaflet drops a whole level. (Fractional zoom would also fix that, but
+    // draws hairline seams between tiles.)
+    var pad = isMobile() ? 6 : 30;
+    map.fitBounds(b, { padding: [pad, pad], maxZoom: 15 });
   }
 
   function populateFilters() {
@@ -609,8 +772,6 @@
         var key = t.name === "result" ? "results" : "types";
         state[key] = new Set(Array.prototype.map.call(
           document.querySelectorAll('#filters input[name="' + t.name + '"]:checked'), function (c) { return c.value; }));
-      } else if (t.id === "days") {
-        state.days = t.value ? parseInt(t.value, 10) : null;
       } else if (t.id === "category") {
         state.category = t.value;
       } else if (t.name === "week") {
@@ -621,6 +782,11 @@
       } else {
         return;
       }
+      onFilterChange();
+    });
+
+    $("days").addEventListener("change", function (e) {
+      state.days = e.target.value === "all" ? null : parseInt(e.target.value, 10);
       onFilterChange();
     });
 
@@ -650,6 +816,13 @@
 
     // Delegated clicks: list items, alerts, detail actions
     document.addEventListener("click", function (e) {
+      var tog = e.target.closest("#alerts-toggle");
+      if (tog) {
+        alertsOpen = !alertsOpen;
+        tog.setAttribute("aria-expanded", String(alertsOpen));
+        $("alerts").hidden = !alertsOpen;
+        return;
+      }
       var item = e.target.closest(".result-item, .alert-item");
       if (item) { selectPlace(item.getAttribute("data-id"), { from: "list" }); return; }
       var act = e.target.closest("[data-action]");
@@ -661,6 +834,10 @@
         else { closeDetail({ focusId: id }); writeHash(false); }
       } else if (action === "reset") {
         resetFilters();
+      } else if (action === "all-time") {
+        state.days = null;
+        syncControls();
+        onFilterChange();
       } else if (action === "show-recent-bad") {
         state.results = new Set(["unsatisfactory", "closure"]);
         state.days = 30;
@@ -710,7 +887,7 @@
     document.querySelectorAll(".mobile-switch button").forEach(function (b) {
       b.setAttribute("aria-pressed", String(b.getAttribute("data-view") === v));
     });
-    if (v === "map") setTimeout(function () { map.invalidateSize(); }, 50);
+    if (v === "map") setTimeout(function () { map.invalidateSize(); if (needsFit && !state.place) fitToResults(); }, 50);
   }
 
   function applyHash() {
@@ -779,13 +956,8 @@
     populateFilters();
     buildMarkers();
     renderSummary();
-    renderAlerts();
     applyHash();
-    if (!state.place) {
-      var pts = places.filter(function (p) { return p.lat != null; }).map(function (p) { return [p.lat, p.lon]; });
-      map.invalidateSize(); // Leaflet may have measured the container before layout settled
-      if (pts.length) map.fitBounds(pts, { paddingTopLeft: [30, 30], paddingBottomRight: [30, 60], maxZoom: 13 });
-    }
+    if (!state.place) fitToResults();
   }).catch(function (err) {
     console.error(err);
     var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
