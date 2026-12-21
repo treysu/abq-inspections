@@ -9,10 +9,11 @@ project's `archive/` is the only copy of past reports.
 
 ## Status
 
-Built and tested locally, **not yet launched**. The site, the rebuild
-pipeline and the GitHub Actions workflow are done (see `HANDOFF.md`). What's
-left is the launch: create the GitHub repo, push, turn on Pages, and run
-the workflow once.
+**Live since 2026-12-21** at https://treysu.github.io/abq-inspections/
+(public repo `treysu/abq-inspections`, Pages deployed by GitHub Actions).
+The daily workflow fetches the City's PDF, commits new reports, rebuilds and
+deploys, so no local fetching is needed. Linked from the Vibe index at
+https://treysu.github.io/vibe/ (card in the `treysu.github.io` repo).
 
 ## Architecture in one paragraph
 
@@ -64,17 +65,16 @@ contact for the fetch User-Agent; never hard-code one, the repo is public).
 
 ## Repo destination
 
-Public GitHub repo with GitHub Pages (free), decided 2026-12-08. Launch
-steps:
+Public GitHub repo with GitHub Pages (free), decided 2026-12-08, launched
+2026-12-21. Everything committed here is public.
 
-1. Create the public repo and push `main`. The local history was started
-   fresh on 2026-12-08 so the old hard-coded contact email is in no
-   commit. Keep it that way.
-2. Repo Settings → Pages → **Source: GitHub Actions**.
-3. Optional: Settings → Variables → `ABQ_CONTACT`; custom domain under
-   Pages (CNAME record at the registrar, then enforce HTTPS).
-4. Actions → "Update inspection data" → Run workflow, and watch it
-   end-to-end (tests, fetch, build, deploy). It has never run on real
-   GitHub infrastructure yet.
-5. Delete the pre-launch Windows scheduled task if one was set up, and
-   commit any PDFs it archived *before* the first push.
+- Commit with the GitHub noreply address
+  (`43558805+treysu@users.noreply.github.com`, set in this repo's local git
+  config). History was rewritten on 2026-12-21 to replace the personal email
+  on the first 9 commits; keep personal addresses out of commits and files.
+- The bot commits new PDFs to `main` daily, so `git pull` before working
+  locally.
+- Pushing this repo over HTTPS can fail with "remote end hung up" (pack is
+  ~20 MB); use `git -c http.postBuffer=524288000 push`.
+- Optional: Settings → Variables → `ABQ_CONTACT`; custom domain under
+  Pages (CNAME record at the registrar, then enforce HTTPS).
